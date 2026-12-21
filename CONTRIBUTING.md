@@ -22,6 +22,36 @@ Thank you for your interest in contributing to Local Face Recognition.
 6. Do not merge your own PR; the owner or an owner-approved maintainer
    merges after review.
 
+## Working with multiple AI agents and git worktrees
+
+Several AI agents may work on the repository in parallel. To keep their
+changes isolated, every agent works in its own git worktree and branch:
+
+- One task = one branch = one worktree. Never reuse another agent's
+  worktree and never switch branches inside it.
+- Create a worktree from an up-to-date `main`:
+  ```powershell
+  git fetch origin
+  git worktree add -b <branch> ..\worktrees\<worktree-name> origin/main
+  ```
+- Run all commands (edits, tests, commits) inside that worktree.
+- Commit with an explicit `Agent:` trailer, push the branch and open a
+  Draft pull request.
+- Do not merge your own PR; the owner reviews and merges it.
+- Never force-push. If `main` has moved, merge or rebase `origin/main`
+  into the branch without rewriting shared history.
+- After the PR is merged, remove the worktree and delete the branch:
+  ```powershell
+  git worktree remove ..\worktrees\<worktree-name>
+  git branch -d <branch>
+  ```
+- List active worktrees with `git worktree list`.
+
+For workflow-verification tasks the owner may assign a Conventional Commits
+prefix instead of a numeric task ID, for example
+`chore/002-verify-github-workflow` in
+`..\worktrees\lfr-002-verify-github-workflow`.
+
 ## Code style
 
 - Python: follow PEP 8 and existing project conventions.

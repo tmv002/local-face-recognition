@@ -18,7 +18,8 @@ and this project adheres to
 
 ### Changed
 
-- Nothing yet.
+- Documented the multi-agent workflow with git worktrees in
+  `CONTRIBUTING.md`.
 
 ### Removed
 

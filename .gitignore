@@ -1,0 +1,85 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+.eggs/
+build/
+dist/
+*.whl
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Test / coverage artifacts
+.pytest_cache/
+.coverage
+.coverage.*
+.coverage.run*
+htmlcov/
+coverage.xml
+junit.xml
+*.prof
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.swp
+
+# Secrets and credentials (must never be committed)
+fr.conf
+config.py
+secrets.yaml
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+id_rsa
+id_rsa.pub
+id_ed25519
+id_ed25519.pub
+.env
+.env.*
+!.env.example
+credentials*.json
+*.token
+
+# Media / biometrics (never commit)
+*.jpg
+*.jpeg
+*.png
+*.gif
+*.webp
+*.bmp
+*.tiff
+*.mp4
+*.mov
+*.avi
+photos/
+gallery/
+known/
+archive/
+*.face
+*.npz
+
+# Logs
+*.log
+logs/
+
+# Local private / internal material (kept outside the public repo)
+private/
+docs/internal/
+internal/
+*.local.md
+
+# Build/delivery artifacts
+*.zip
+*.tar.gz
+CHECKSUMS.sha256

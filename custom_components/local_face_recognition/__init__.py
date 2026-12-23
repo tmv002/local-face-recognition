@@ -3,7 +3,9 @@ import asyncio
 from time import monotonic
 
 import probatio as vol
-from homeassistant.components import camera, image
+from pathlib import Path
+from homeassistant.components import camera, image, frontend, panel_custom
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.const import Platform
 from homeassistant.core import SupportsResponse, callback
 from homeassistant.exceptions import HomeAssistantError
@@ -75,6 +77,11 @@ class Runtime:
 
 
 async def async_setup(hass, config):
+    await hass.http.async_register_static_paths([
+        StaticPathConfig("/local_face_recognition/preview.js",str(Path(__file__).with_name("preview.js")),False)
+    ])
+    hass.data[DOMAIN] = set()
+
     async def scan(call):
         entity = call.data["source"]
         for entry in hass.config_entries.async_entries(DOMAIN):
@@ -92,6 +99,11 @@ async def async_setup(hass, config):
 async def async_setup_entry(hass, entry):
     runtime = entry.runtime_data = Runtime(hass,entry)
     await hass.config_entries.async_forward_entry_setups(entry,PLATFORMS)
+    if not hass.data[DOMAIN]:
+        await panel_custom.async_register_panel(hass,"lfr-preview","lfr-preview",
+            sidebar_title="LFR Preview",sidebar_icon="mdi:crop",
+            module_url="/local_face_recognition/preview.js",require_admin=True)
+    hass.data[DOMAIN].add(entry.entry_id)
     motion = resolve(hass,entry.options.get("motion"))
     if motion and entry.options.get("automatic"):
         entry.async_on_unload(async_track_state_change_event(hass,[motion],runtime.motion))
@@ -105,5 +117,9 @@ async def async_unload_entry(hass, entry):
         runtime.task.cancel()
         await asyncio.gather(runtime.task,return_exceptions=True)
     ok = await hass.config_entries.async_unload_platforms(entry,PLATFORMS)
+    if ok:
+        hass.data[DOMAIN].discard(entry.entry_id)
+        if not hass.data[DOMAIN]:
+            frontend.async_remove_panel(hass,"lfr-preview")
     runtime.closed = ok
     return ok

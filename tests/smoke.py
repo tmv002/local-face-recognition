@@ -57,6 +57,11 @@ async def exercise(hass):
             assert not entry.runtime_data.task
             get.return_value = SimpleNamespace(content=b"invalid")
             assert (await scan())["status"]=="error"
+            opt = await hass.config_entries.options.async_init(entry.entry_id)
+            assert opt["type"]==FlowResultType.FORM
+            saved = await hass.config_entries.options.async_configure(opt["flow_id"],{"automatic":False})
+            assert saved["type"]==FlowResultType.CREATE_ENTRY
+            await hass.async_block_till_done()
             assert await hass.config_entries.async_reload(entry.entry_id)
             await hass.config_entries.async_remove(entry.entry_id)
             hass.states.async_set(trigger,"off")

@@ -25,3 +25,12 @@ response_variable: diagnostic
 
 Remove all entries before removing the component directory and restarting.
 There is no gallery or recognition model in this build.
+
+## LFR Preview
+
+After adding a source, administrators can open LFR Preview from the sidebar.
+Use synthetic JPEG or PNG files only. The panel decodes the selected file
+in the browser, checks dimensions after decoding, and lets you drag and
+compare up to eleven manual regions. No file is submitted to Home Assistant.
+This interaction study does not detect faces or apply the crop to scans.
+Use Clear to discard the image. Check touch input and desktop pointer input.

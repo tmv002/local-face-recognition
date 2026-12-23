@@ -12,7 +12,9 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.event import async_track_state_change_event
 
-from .frames import dimensions, rising
+from uuid import uuid4
+from .engine import Diagnostic, Request, validate
+from .frames import rising
 
 DOMAIN = "local_face_recognition"
 PLATFORMS = [Platform.SENSOR, Platform.BUTTON]
@@ -31,6 +33,7 @@ class Runtime:
         self.hass = hass
         self.entry = entry
         self.latest = {"status":"idle","count":0}
+        self.engine = Diagnostic()
         self.listeners = set()
         self.task = None
         self.closed = False
@@ -52,15 +55,19 @@ class Runtime:
             await asyncio.sleep(delay)
             start = monotonic()
             source = resolve(self.hass,self.entry.data["source"])
-            result = {"status":"error","count":self.latest["count"]+1}
+            request = Request(uuid4(), source, 1)
+            result = {**request.metadata(), "schema_version":1, "status":"error","count":self.latest["count"]+1}
             try:
                 if not source or not self.hass.states.get(source) or self.hass.states.get(source).state in ("unknown","unavailable"):
                     raise HomeAssistantError()
                 adapter = camera if source.startswith("camera.") else image
                 async with asyncio.timeout(5):
                     frame = await adapter.async_get_image(self.hass,source,timeout=5)
-                    width,height = await self.hass.async_add_executor_job(dimensions,frame.content)
-                result.update(status="diagnostic_only",width=width,height=height)
+                    reply = await self.hass.async_add_executor_job(self.engine.process,request,frame.content)
+                    validate(request, reply)
+                    if not reply.diagnostic:
+                        raise ValueError("unsupported engine")
+                result.update(status="diagnostic_only",width=reply.width,height=reply.height)
             except TimeoutError:
                 result["reason"] = "timeout"
             except HomeAssistantError:
@@ -68,7 +75,10 @@ class Runtime:
             except Exception:
                 result["reason"] = "capture_failed"
             result["elapsed_ms"] = int((monotonic()-start)*1000)
+            if self.closed:
+                raise asyncio.CancelledError
             self.latest = result
+            self.hass.bus.async_fire(DOMAIN + "_scan_completed", dict(result))
             for listener in tuple(self.listeners):
                 listener()
             return dict(result)

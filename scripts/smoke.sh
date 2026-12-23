@@ -9,6 +9,7 @@ cp tests/smoke.py "$dir/custom_components/lfr_smoke/__init__.py"
 echo '{"domain":"lfr_smoke","name":"Smoke","version":"1.0.0","dependencies":["camera","image","frontend","panel_custom"]}' > "$dir/custom_components/lfr_smoke/manifest.json"
 printf 'homeassistant:\n  name: Test\n  latitude: 0\n  longitude: 0\n  elevation: 0\n  time_zone: UTC\n  unit_system: metric\n  country: US\nlfr_smoke:\n' > "$dir/configuration.yaml"
 docker pull "$image"
+docker run --rm -i --network none --entrypoint python3 "$image" - < scripts/platform_probe.py | python3 scripts/wheels.py
 id=$(docker run -d --network none -v "$dir:/config" --entrypoint python3 "$image" -m homeassistant --config /config)
 trap 'docker rm -f "$id" >/dev/null' EXIT
 for i in {1..90}; do

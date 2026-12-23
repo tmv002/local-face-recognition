@@ -18,6 +18,9 @@ jobs:
           python3 -m pip install Pillow==12.2.0
           python3 -m unittest discover -s tests
           python3 scripts/build.py
+          cat lfr.zip.sha256
+          python3 -m pip install playwright==1.55.0
+          python3 tests/ui_smoke.py
           bash scripts/smoke.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

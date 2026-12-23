@@ -10,6 +10,8 @@ and this project adheres to
 
 ### Added
 
+- Diagnostic 0.1.0 with UI setup, motion and manual capture, local validation and no retained frames.
+
 - Repository scaffolding: base files, development rules (`AGENTS.md`),
   contributing and security policies, roadmap and directory structure.
 - Placeholder for the Home Assistant integration

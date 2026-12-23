@@ -1,0 +1,9 @@
+scan:
+  fields:
+    source:
+      required: true
+      selector:
+        entity:
+          filter:
+            - domain: camera
+            - domain: image

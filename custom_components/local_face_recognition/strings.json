@@ -1,0 +1,49 @@
+{
+  "title": "Local Face Recognition",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Source",
+        "data": {
+          "source": "Camera or image",
+          "motion": "Motion trigger",
+          "automatic": "Scan on motion"
+        },
+        "description": "Diagnostics only. No face recognition."
+      }
+    },
+    "error": {
+      "invalid_motion": "Select an existing motion trigger",
+      "invalid_source": "Select an existing source"
+    },
+    "abort": {
+      "already_configured": "Source already configured"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Motion",
+        "data": {
+          "motion": "Motion trigger",
+          "automatic": "Scan on motion"
+        }
+      }
+    },
+    "error": {
+      "invalid_motion": "Select an existing motion trigger",
+      "invalid_source": "Select an existing source"
+    }
+  },
+  "services": {
+    "scan": {
+      "name": "Scan frame",
+      "description": "Check local image acquisition",
+      "fields": {
+        "source": {
+          "name": "Camera or image"
+        }
+      }
+    }
+  }
+}

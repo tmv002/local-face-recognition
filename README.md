@@ -4,9 +4,8 @@ Local face recognition integration for Home Assistant.
 
 ## Status
 
-Early development. This repository will host a custom Home Assistant
-integration (`local_face_recognition`) that runs face recognition fully
-locally — no cloud services, no external recognition API.
+Version 0.1.0 is a diagnostic prototype. It checks camera and image
+acquisition without detecting or identifying people. See [setup and privacy](docs/prototype.md).
 
 Planned distribution channel: **Home Assistant Marketplace**.
 
@@ -24,8 +23,8 @@ Planned distribution channel: **Home Assistant Marketplace**.
 ## Repository layout
 
 - `custom_components/local_face_recognition/` — the integration source
-  (not yet implemented).
-- `tests/` — automated tests (migrated from the legacy regression bench).
+  (diagnostic prototype).
+- `tests/` — automated tests.
 - `docs/` — public documentation; `docs/adr/` — architecture decision
   records; `docs/contracts/` — interfaces/contracts.
 - `scripts/`, `dev/` — development and local tooling.

@@ -1,0 +1,11 @@
+{
+  "domain": "local_face_recognition",
+  "name": "Local Face Recognition",
+  "codeowners": ["@tmv002"],
+  "config_flow": true,
+  "dependencies": ["camera", "image", "frontend", "panel_custom"],
+  "documentation": "https://github.com/tmv002/local-face-recognition",
+  "integration_type": "service",
+  "iot_class": "local_push",
+  "version": "0.1.0"
+}

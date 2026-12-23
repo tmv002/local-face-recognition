@@ -1,0 +1,49 @@
+{
+  "title": "Local Face Recognition",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Источник",
+        "data": {
+          "source": "Камера или изображение",
+          "motion": "Датчик движения",
+          "automatic": "Запуск при движении"
+        },
+        "description": "Диагностика без распознавания лиц"
+      }
+    },
+    "error": {
+      "invalid_motion": "Выберите доступный датчик движения",
+      "invalid_source": "Выберите доступный источник"
+    },
+    "abort": {
+      "already_configured": "Источник уже добавлен"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Движение",
+        "data": {
+          "motion": "Датчик движения",
+          "automatic": "Запуск при движении"
+        }
+      }
+    },
+    "error": {
+      "invalid_motion": "Выберите доступный датчик движения",
+      "invalid_source": "Выберите доступный источник"
+    }
+  },
+  "services": {
+    "scan": {
+      "name": "Получить кадр",
+      "description": "Проверить получение изображения",
+      "fields": {
+        "source": {
+          "name": "Камера или изображение"
+        }
+      }
+    }
+  }
+}

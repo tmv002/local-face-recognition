@@ -47,6 +47,12 @@ async def exercise(hass):
             async def scan():
                 return await hass.services.async_call(DOMAIN,"scan",{"source":source},
                     blocking=True,return_response=True)
+            events = []
+            from homeassistant.core import callback
+            @callback
+            def record(event):
+                events.append(event.data)
+            unsubscribe = hass.bus.async_listen(DOMAIN+"_scan_completed",record)
             reply = await scan()
             assert reply["status"]=="diagnostic_only" and reply["width"]==640,reply
             hass.states.async_set(trigger,"on")
@@ -57,6 +63,11 @@ async def exercise(hass):
             assert not entry.runtime_data.task
             get.return_value = SimpleNamespace(content=b"invalid")
             assert (await scan())["status"]=="error"
+            await asyncio.sleep(0.1)
+            unsubscribe()
+            assert len(events)==3 and events[0]==reply and events[-1]["status"]=="error", events
+            for key in ("series_id","frame_id","request_id"):
+                assert len({event[key] for event in events})==3
             opt = await hass.config_entries.options.async_init(entry.entry_id)
             assert opt["type"]==FlowResultType.FORM
             saved = await hass.config_entries.options.async_configure(opt["flow_id"],{"automatic":False})

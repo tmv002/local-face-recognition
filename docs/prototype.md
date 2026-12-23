@@ -34,3 +34,14 @@ in the browser, checks dimensions after decoding, and lets you drag and
 compare up to eleven manual regions. No file is submitted to Home Assistant.
 This interaction study does not detect faces or apply the crop to scans.
 Use Clear to discard the image. Check touch input and desktop pointer input.
+
+## 0.1.1 engine feasibility
+
+A manual or motion scan makes one frame attempt. The service response and
+local_face_recognition_scan_completed event share schema_version 1, source,
+series_id, frame_id, frame_number, request_id, observed_at (UTC request
+start), count, elapsed_ms and status. Errors identify attempts, not stored
+images. No biometric decisions, pictures, remote requests or access actions.
+The engine protocol accepts immutable request metadata and separate bytes.
+The HA container runs offline. A separate CI host checks latest PyPI wheel
+tags only. Compatibility still needs dependency and runtime testing.

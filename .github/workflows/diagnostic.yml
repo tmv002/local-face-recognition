@@ -15,7 +15,7 @@ jobs:
         with:
           persist-credentials: false
       - run: |
-          python3 -m pip install Pillow==12.2.0
+          python3 -m pip install Pillow==12.2.0 numpy==2.3.2
           python3 -m unittest discover -s tests
           python3 scripts/build.py
           cat lfr.zip.sha256

@@ -3,7 +3,7 @@ set -euo pipefail
 sha256sum -c lfr.zip.sha256
 image=ghcr.io/home-assistant/home-assistant@sha256:03c0f60f78b6957be16883a996aca11ba3b8bb9cdde4110e6f926a85cdcb2c6d
 dir=$(mktemp -d)
-unzip -q lfr.zip -d "$dir"
+python3 -c 'import sys,zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' lfr.zip "$dir"
 mkdir -p "$dir/custom_components/lfr_smoke"
 cp tests/smoke.py "$dir/custom_components/lfr_smoke/__init__.py"
 echo '{"domain":"lfr_smoke","name":"Smoke","version":"1.0.0","dependencies":["camera","image","frontend","panel_custom"]}' > "$dir/custom_components/lfr_smoke/manifest.json"

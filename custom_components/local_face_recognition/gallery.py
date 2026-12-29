@@ -283,6 +283,10 @@ class GalleryStore:
             self._document = new_document()
         return self._document
 
+    def generation(self):
+        with self._lock:
+            return self._current()["generation"]
+
     def snapshot(self):
         with self._lock:
             return deepcopy(self._current())

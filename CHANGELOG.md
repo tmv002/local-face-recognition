@@ -8,6 +8,10 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- 0.3.1 bounds native pipe writes and shares the timeout across faces. It guards late results, gallery changes and failed platform unloads.
+
 ### Added
 
 - 0.3.0 private prototype adds admin-only photo, folder and camera recognition tests with session controls and filtered CSV export.

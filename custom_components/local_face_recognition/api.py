@@ -108,12 +108,28 @@ async def handle_add_reference(hass, connection, msg):
     if not _is_admin(connection):
         _deny(connection, msg)
         return
+    data = hass.data[DOMAIN]
+    if data.get("testing") or any(rt.busy for _, rt, _ in _sources(hass)):
+        connection.send_error(msg["id"], "busy", "Recognition in progress")
+        return
+    import asyncio
+    data["testing"] = True
+    job = asyncio.create_task(_add_reference(hass, connection, msg))
+    def release(done):
+        data.pop("testing", None)
+        if not done.cancelled():
+            done.exception()
+    job.add_done_callback(release)
+    await asyncio.shield(job)
+
+
+async def _add_reference(hass, connection, msg):
     encoded = msg.get("image_base64")
     if not isinstance(encoded, str) or len(encoded) > ((MAX_BYTES + 2) // 3) * 4 + 16:
         connection.send_error(msg["id"], "invalid_image", "Image is missing or too large")
         return
     try:
-        raw = b64decode(encoded, validate=True)
+        raw = await hass.async_add_executor_job(lambda: b64decode(encoded, validate=True))
         if len(raw) > MAX_BYTES:
             raise ValueError("size")
     except (binascii.Error, ValueError):
@@ -239,7 +255,7 @@ async def handle_test(hass, connection, msg):
         return fail("invalid_settings")
     data = hass.data[DOMAIN]
     sources = list(_sources(hass))
-    if data.get("testing") or any(rt.task for _, rt, _ in sources):
+    if data.get("testing") or any(rt.busy for _, rt, _ in sources):
         return fail("busy")
     selected = next((row for row in sources if row[0] == msg["entry_id"]), None)
     if not selected:
@@ -256,12 +272,16 @@ async def handle_test(hass, connection, msg):
             async with asyncio.timeout(5):
                 snapshot = (await adapter.async_get_image(hass, source, timeout=5)).content
         document = await runtime._gallery_document()
-        if runtime.closed or runtime.task:
+        if runtime.closed or runtime.busy:
             return fail("busy")
         roi = runtime.options["roi"] if msg["use_roi"] else None
         future = hass.async_add_executor_job(
             _probe, runtime.runtime_info, document, source, roi, msg, snapshot)
-        future.add_done_callback(lambda _: data.pop("testing", None))
+        def release(done):
+            data.pop("testing", None)
+            if not done.cancelled():
+                done.exception()
+        future.add_done_callback(release)
         result = await asyncio.shield(future)
     except (ValueError, OSError, binascii.Error):
         return fail("invalid_image")
@@ -272,4 +292,6 @@ async def handle_test(hass, connection, msg):
             data.pop("testing", None)
     if runtime.closed:
         return fail("source_unavailable")
+    if not await runtime.gallery_current(document) or runtime.closed:
+        return fail("gallery_changed")
     connection.send_result(msg["id"], result)

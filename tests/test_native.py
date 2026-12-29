@@ -108,6 +108,33 @@ class NativeTests(unittest.TestCase):
         return NativeEngine(self.root, self.info, mode=mode, detector_side="640",
                             threshold=0.3, margin=0.0, worker_factory=factory)
 
+    def test_engine_mismatch_before_worker_start(self):
+        from gallery import GalleryError
+        self.document["engine"]["model_sha256"] = "a" * 64
+        engine = self.engine("performance", [])
+        with self.assertRaises(GalleryError) as error:
+            engine.process(self.request, jpeg(), self.document)
+        self.assertEqual(error.exception.code, "engine_mismatch")
+        self.assertEqual(engine.starts, 0)
+
+    def test_dead_worker_is_reaped(self):
+        old, replacement = FakeWorker(), FakeWorker()
+        engine = self.engine("performance", [old, replacement])
+        engine.process(self.request, jpeg(), self.document)
+        old.close()
+        engine.process(self.request, jpeg(), self.document)
+        self.assertTrue(old.killed)
+        engine.close()
+
+    def test_shared_deadline(self):
+        worker = FakeWorker()
+        engine = self.engine("performance", [worker])
+        with patch("native.time.monotonic", side_effect=[0, 1, 16]):
+            with self.assertRaises(WorkerError) as caught:
+                engine.process(self.request, jpeg(), self.document)
+        self.assertEqual(caught.exception.code, "timeout")
+        self.assertTrue(worker.killed)
+
     def test_protocol_header_layout(self):
         request = Request(uuid4(), "camera.fixture", 1)
         header = header_for(2, 416, 640, request.series_id, request.request_id, request.frame_id)
@@ -209,6 +236,9 @@ class PipeProtocolTests(unittest.TestCase):
     def script(self, mode="ok"):
         body = """#!/usr/bin/env python3
 import struct, sys, time
+if MODE == 'blocked':
+    time.sleep(5)
+    sys.exit()
 while True:
     header = sys.stdin.buffer.read(64)
     if len(header) < 64:
@@ -230,6 +260,26 @@ while True:
         engine.write_text(body, encoding="utf-8")
         engine.chmod(stat.S_IRWXU)
         return engine
+
+    def test_full_input_pipe_times_out(self):
+        import time
+        self.script("blocked")
+        worker = NativeWorker(self.runtime)
+        self.addCleanup(worker.kill)
+        start = time.monotonic()
+        with self.assertRaises(WorkerError) as caught:
+            worker.request(2, Image.new("RGB", (640, 640)), uuid4(), uuid4(), uuid4(), timeout=.15)
+        self.assertEqual(caught.exception.code, "timeout")
+        self.assertLess(time.monotonic() - start, 3)
+
+    def test_short_writes(self):
+        self.script()
+        worker = NativeWorker(self.runtime)
+        self.addCleanup(worker.kill)
+        write = os.write
+        with patch("native.os.write", side_effect=lambda fd, data: write(fd, data[:1031])):
+            vector = worker.request(1, Image.new("RGB", (128, 128)), uuid4(), uuid4(), uuid4(), timeout=3)
+        self.assertEqual(vector[0], 1)
 
     def test_roundtrip_correlation_and_timeout(self):
         self.script("ok")

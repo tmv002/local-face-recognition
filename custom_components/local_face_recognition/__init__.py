@@ -3,6 +3,7 @@
 import asyncio
 from datetime import datetime, timezone
 import logging
+import threading
 from pathlib import Path
 from time import monotonic
 from uuid import uuid4
@@ -39,6 +40,11 @@ def resolve(hass, key):
 
 def get_gallery_store(hass):
     data = hass.data[DOMAIN]
+    with data.setdefault("gallery_init_lock", threading.Lock()):
+        return _load_gallery(hass, data)
+
+
+def _load_gallery(hass, data):
     if data.get("gallery_error"):
         raise GalleryError(data["gallery_error"])
     if data.get("gallery") is None:
@@ -74,6 +80,7 @@ class Runtime:
         self.engine_status = "diagnostic" if self.engine_mode == "diagnostic" else "unchecked"
         self.listeners = set()
         self.task = None
+        self.inference = None
         self.closed = False
         self.last_successful_scan = None
 
@@ -121,23 +128,35 @@ class Runtime:
         self.runtime_error = None
         self.engine_status = "ready"
 
+    @property
+    def busy(self):
+        return self.task is not None or self.inference is not None
+
+    def _finished(self, future):
+        if self.inference is future:
+            self.inference = None
+        if not future.cancelled():
+            future.exception()  # Retrieve late errors without publishing stale results.
+
     async def async_close(self):
         self.closed = True
         if self.task:
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)
             self.task = None
+        if self.inference is not None:
+            await asyncio.gather(asyncio.shield(self.inference), return_exceptions=True)
         if self.engine is not None:
             await self.hass.async_add_executor_job(self.engine.close)
 
     @callback
     def motion(self, event):
         before, after = event.data["old_state"], event.data["new_state"]
-        if before and after and rising(before.state, after.state) and not self.closed and not self.task:
+        if before and after and rising(before.state, after.state) and not self.closed and not self.busy:
             self.task = self.entry.async_create_task(self.hass, self.capture(2), "motion capture")
 
     async def scan(self):
-        if self.closed or self.task:
+        if self.closed or self.busy:
             return {"status": "busy", "reason": "busy"}
         self.task = self.entry.async_create_task(self.hass, self.capture(0), "manual capture")
         return await self.task
@@ -150,18 +169,20 @@ class Runtime:
     async def _native_reply(self, request, content):
         gallery = await self._gallery_document()
         future = self.hass.async_add_executor_job(self.engine.process, request, content, gallery)
-        try:
-            async with asyncio.timeout(15):
-                reply = await future
-        except TimeoutError as error:
-            await self.hass.async_add_executor_job(self.engine.abort)
-            try:
-                await asyncio.wait_for(future, timeout=2)
-            except Exception:
-                pass
-            from .native import WorkerError
-            raise WorkerError("timeout") from error
+        self.inference = future
+        future.add_done_callback(self._finished)
+        # Cancelling an asyncio wrapper cannot stop a running executor thread.
+        # Keep the slot reserved until the worker's own pipe deadline expires.
+        async with asyncio.timeout(15):
+            reply = await asyncio.shield(future)
+        if not await self.gallery_current(gallery):
+            raise GalleryError("gallery_changed")
         return reply, gallery
+
+    async def gallery_current(self, snapshot):
+        def current():
+            return get_gallery_store(self.hass).generation() == snapshot["generation"]
+        return await self.hass.async_add_executor_job(current)
 
     async def capture(self, delay):
         try:
@@ -274,7 +295,7 @@ async def async_setup(hass, config):
     async def scan(call):
         entity = call.data["source"]
         for entry in hass.config_entries.async_entries(DOMAIN):
-            if resolve(hass, entry.data["source"]) == entity and hasattr(entry, "runtime_data"):
+            if resolve(hass, entry.data["source"]) == entity and getattr(entry, "runtime_data", None) is not None:
                 return await entry.runtime_data.scan()
         raise HomeAssistantError("Source is not configured or loaded")
 
@@ -310,15 +331,14 @@ async def async_setup_entry(hass, entry):
 
 async def async_unload_entry(hass, entry):
     runtime = entry.runtime_data
-    await runtime.async_close()
     ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if ok:
+        await runtime.async_close()
         data = hass.data[DOMAIN]
         data["entries"].discard(entry.entry_id)
         if not data["entries"]:
             frontend.async_remove_panel(hass, "lfr-preview")
             frontend.async_remove_panel(hass, "lfr-gallery")
-    runtime.closed = ok if ok else True
     return ok
 
 

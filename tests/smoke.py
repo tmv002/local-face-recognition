@@ -205,6 +205,35 @@ async def exercise(hass):
             await api.handle_list(hass, denied, {"id": 11})
             assert denied.error and denied.error[1] == "unauthorized", denied.error
 
+            for handler in (api.handle_sources, api.handle_test, api.handle_add_reference):
+                denied = Connection(admin=False)
+                await handler(hass, denied, {"id": 12})
+                assert denied.error[1] == "unauthorized"
+
+            # A failed platform unload must leave the old entry usable.
+            runtime = integration.Runtime(hass, entry)
+            fake_entry = SimpleNamespace(runtime_data=runtime)
+            with patch.object(type(hass.config_entries), "async_unload_platforms",
+                              new=AsyncMock(return_value=False)):
+                assert not await integration.async_unload_entry(hass, fake_entry)
+                assert not runtime.closed
+
+            # Cancellation cannot mark a running executor job as free.
+            pending = asyncio.get_running_loop().create_future()
+            runtime.engine = SimpleNamespace(process=lambda: None)
+            with patch.object(runtime, "_gallery_document", new=AsyncMock(return_value={})), \
+                    patch.object(type(hass), "async_add_executor_job", return_value=pending):
+                task = asyncio.create_task(runtime._native_reply(None, b""))
+                await asyncio.sleep(0)
+                assert runtime.busy
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+                assert not pending.cancelled() and runtime.busy
+                assert (await runtime.scan())["status"] == "busy"
+                pending.set_exception(ValueError("late"))
+                await asyncio.sleep(0)
+                assert not runtime.busy
+
             unsubscribe()
             unsub_person()
             unsub_unknown()

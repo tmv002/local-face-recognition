@@ -14,12 +14,12 @@ from PIL import Image
 try:
     from . import frames
     from .engine import Face, Reply
-    from .gallery import GalleryError, match_people
+    from .gallery import ENGINE_KEYS, GalleryError, match_people
     from .runtime import RuntimeProblem, ensure_executable
 except ImportError:  # public unit tests import modules from the component directory
     import frames
     from engine import Face, Reply
-    from gallery import GalleryError, match_people
+    from gallery import ENGINE_KEYS, GalleryError, match_people
     from runtime import RuntimeProblem, ensure_executable
 
 HEADER = struct.Struct("<4s16s16s16sIII")
@@ -107,16 +107,36 @@ def unpack(data, h, w, dw, dh, width, height, threshold):
     return kept
 
 
+def _write_exact(stream, payload, deadline):
+    """A stalled child must not pin an HA executor thread on a full pipe."""
+    fd = stream.fileno()
+    os.set_blocking(fd, False)
+    view = memoryview(payload)
+    with selectors.DefaultSelector() as selector:
+        selector.register(fd, selectors.EVENT_WRITE)
+        while view:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not selector.select(remaining):
+                raise WorkerError("timeout")
+            try:
+                sent = os.write(fd, view)
+            except BlockingIOError:
+                continue
+            if not sent:
+                raise WorkerError("worker_closed")
+            view = view[sent:]
+
+
 def _read_exact(stream, length, deadline):
     if length <= 0:
         return b""
     if os.name == "posix":
         fd = stream.fileno()
         selector = selectors.DefaultSelector()
-        selector.register(fd, selectors.EVENT_READ)
         chunks = []
         remaining = length
         try:
+            selector.register(fd, selectors.EVENT_READ)
             while remaining:
                 timeout = deadline - time.monotonic()
                 if timeout <= 0:
@@ -189,7 +209,7 @@ class NativeWorker:
                 process.wait(timeout=2)
             except subprocess.TimeoutExpired:
                 process.kill()
-                process.wait()
+                process.wait(timeout=2)
         for stream in (process.stdout,):
             try:
                 if stream is not None:
@@ -235,8 +255,7 @@ class NativeWorker:
         try:
             if self.process is None or self.process.stdin is None or self.process.stdout is None:
                 raise WorkerError("worker_closed")
-            self.process.stdin.write(header + pixels)
-            self.process.stdin.flush()
+            _write_exact(self.process.stdin, header + pixels, deadline)
             echoed = _read_exact(self.process.stdout, HEADER.size, deadline)
             if echoed != header:
                 raise WorkerError("correlation")
@@ -276,6 +295,7 @@ class NativeEngine:
 
     def _worker(self):
         if self.worker is None or not self.worker.alive:
+            self._drop(kill=True)
             worker = self.worker_factory()
             worker.start()
             self.worker = worker
@@ -303,6 +323,14 @@ class NativeEngine:
             self._drop(kill=False)
 
     def _detect_embeddings(self, worker, crop, request):
+        deadline = time.monotonic() + self.timeout
+
+        def remaining():
+            budget = deadline - time.monotonic()
+            if budget <= 0:
+                raise WorkerError("timeout")
+            return budget
+
         side = self.detector_side
         small = crop.copy()
         small.thumbnail((side, side))
@@ -313,13 +341,13 @@ class NativeEngine:
         padded = Image.new("RGB", (w, h))
         padded.paste(small)
         raw = worker.request(2, padded, request.series_id, request.request_id,
-                             request.frame_id, timeout=self.timeout)
+                             request.frame_id, timeout=remaining())
         detections = unpack(raw, h, w, dw, dh, crop.width, crop.height, DETECTION_THRESHOLD)
         results = []
         for confidence, box, points in detections:
             aligned = align(crop, points)
             vector = worker.request(1, aligned, request.series_id, request.request_id,
-                                    request.frame_id, timeout=self.timeout)
+                                    request.frame_id, timeout=remaining())
             norm = float(np.linalg.norm(vector))
             if not math.isfinite(norm) or abs(norm - 1.0) > 1e-4:
                 raise WorkerError("invalid_output")
@@ -329,6 +357,10 @@ class NativeEngine:
     def _recognize(self, request, jpeg, document):
         if self.threshold is None:
             raise GalleryError("threshold_required")
+        metadata = (document or {}).get("engine")
+        if metadata is not None and any(metadata.get(k) != self.info.engine.get(k)
+                                        for k in ENGINE_KEYS):
+            raise GalleryError("engine_mismatch")
         image = frames.load_image(jpeg)
         if self.roi is not None:
             crop, box = frames.crop_roi(image, self.roi)
@@ -393,6 +425,9 @@ def extract_reference(root, info, jpeg, *, detector_side="640", timeout=REQUEST_
         if not math.isfinite(norm) or abs(norm - 1.0) > 1e-4:
             raise WorkerError("invalid_output")
         return [round(float(value) / norm, 12) for value in vector]
+    except WorkerError:
+        worker.kill()
+        raise
     finally:
         worker.close()
 

@@ -149,3 +149,13 @@ Limits are 8 MiB and 12 MP per image, subject to HA transport limits.
 Blue indicates Known, green Well Known and orange unknown. Similarity is not a probability.
 Filters select whole images. CSV includes all faces of matching images and may contain names
 and basenames. Keep it private. No runtime or weights are included in the public archive.
+
+## 0.3.1 Runtime review
+
+One inference slot per source remains reserved until its executor future ends,
+including after cancellation. Native I/O uses a shared detector and embedding
+budget of 15 seconds. The budget does not guarantee end-to-end latency for
+decoding, process startup, scheduling or shutdown. Enrollment and photo tests
+share an administrator slot. A changed gallery generation during inference
+invalidates the result. An incompatible model requires compatible references.
+The source archive alone still has no native runtime or models.

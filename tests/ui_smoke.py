@@ -27,4 +27,67 @@ with sync_playwright() as p:
   print(t.locator('output').inner_text())
   t.locator('#clear').click()
   assert src.is_hidden()
+ gpage=b.new_page(viewport={'width':1000,'height':800})
+ gpage.set_content('<lfr-gallery></lfr-gallery>')
+ gpage.add_script_tag(path='custom_components/local_face_recognition/gallery.js')
+ gpage.evaluate("""() => {
+   window.calls = [];
+   const gallery = document.querySelector('lfr-gallery');
+   gallery.hass = {
+     language: 'en',
+     callWS: async (msg) => {
+       window.calls.push(msg);
+       if (msg.type.endsWith('/list')) return {
+         people: [{person_id: 'p1', name: 'Synthetic Known', category_id: 'known',
+                   category_name: 'Known', enabled: true,
+                   references: [{reference_id: 'r1', created_at: '2026-12-29T00:00:00Z'}]}],
+         engine: null, runtime: {available: true, reason: null}
+       };
+       return {};
+     }
+   };
+ }""")
+ gpage.wait_for_function("() => document.querySelector('lfr-gallery').shadowRoot.textContent.includes('Synthetic Known')")
+ text=gpage.locator('lfr-gallery').evaluate("el => el.shadowRoot.textContent")
+ assert 'Known' in text and 'Add reference photo' in text, text
+ assert gpage.evaluate("() => window.calls.some(c => c.type === 'local_face_recognition/gallery/list')")
+ gpage.evaluate("""() => {
+   const host=document.querySelector('lfr-gallery');
+   window.sent=0;
+   host._hass.callWS=async msg=>{
+     if(msg.type.endsWith('/test_sources')) return [{entry_id:'demo',source:'camera.test',side:'640',threshold:.32,margin:.03}];
+     if(!msg.type.endsWith('/test')||msg.name||msg.path) throw Error();
+     window.sent++;
+     if(sent===2) throw {code:'invalid_image'};
+     return {width:32,height:32,ms:5,faces:[
+       {box:[1,1,12,12],category:'known',name:'=test',score:.86,person_id:'p'},
+       {box:[14,14,30,30],category:'unknown'}]};
+   };
+ }""")
+ gpage.locator('#check').click()
+ gpage.wait_for_function("document.querySelector('lfr-gallery').shadowRoot.querySelector('#source').value==='demo'")
+ gpage.evaluate("""() => {
+   const panel=document.querySelector('lfr-gallery')._test;
+   const input=panel.get('folder');
+   const dt=new DataTransfer();
+   const file=new File(['fixture'],'=example.jpg',{type:'image/jpeg'});
+   for(let i=0;i<1000;i++) dt.items.add(file);
+   input.files=dt.files;
+   input.dispatchEvent(new Event('change'));
+ }""")
+ assert gpage.evaluate('sent')==0
+ gpage.locator('#start').click()
+ gpage.wait_for_function("!document.querySelector('lfr-gallery')._test.running")
+ assert gpage.evaluate('sent')==1000
+ assert gpage.locator('#cards article').count()==6
+ assert gpage.locator('#cards b').count()==10
+ gpage.locator('#kind').select_option('error')
+ assert gpage.locator('#cards article').count()==1
+ gpage.locator('#kind').select_option('known')
+ with gpage.expect_download() as download:
+  gpage.locator('#csv').click()
+ csv=download.value.path().read_text(encoding='utf-8-sig')
+ assert "'=test" in csv and "'=example.jpg" in csv and len(csv.splitlines())==1999
+ gpage.locator('#clear').click()
+ assert gpage.locator('#cards article').count()==0
  b.close()

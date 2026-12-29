@@ -4,8 +4,12 @@ Local face recognition integration for Home Assistant.
 
 ## Status
 
-Version 0.1.0 is a diagnostic prototype. It checks camera and image
-acquisition without detecting or identifying people. See [setup and privacy](docs/prototype.md).
+Version 0.3.1 is a functional private-test prototype. Diagnostic mode keeps
+the 0.1 acquisition checks; native mode adds local YuNet detection, Intel
+Retail 0095 embeddings, a persistent administrator-managed gallery, manual
+and motion-triggered recognition, and explicit Home Assistant results. The
+public package contains no model weights or native runtime; native mode
+requires a separately assembled private runtime. See [setup and privacy](docs/prototype.md).
 
 Planned distribution channel: **Home Assistant Marketplace**.
 

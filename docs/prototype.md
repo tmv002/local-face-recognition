@@ -135,3 +135,17 @@ images. No biometric decisions, pictures, remote requests or access actions.
 The engine protocol accepts immutable request metadata and separate bytes.
 The HA container runs offline. A separate CI host checks latest PyPI wheel
 tags only. Compatibility still needs dependency and runtime testing.
+
+## 0.3.0 Recognition test
+
+With a ready native source, open LFR Gallery → Recognition test. Select JPEG/PNG files,
+a folder (including subfolders in supported browsers), paste an image or select a camera
+frame. Start sends one image at a time to the connected HA server. Use a trusted connection.
+The selected source supplies defaults. ROI is opt-in. Temporary settings apply only to this run.
+A separate economy worker reads the current gallery per frame. Avoid changing profiles during
+comparisons. No live sensors, scan events or enrollment are updated. Pause and cancel stop
+at frame boundaries. Start again repeats the selection. Clear releases the selection and results.
+Limits are 8 MiB and 12 MP per image, subject to HA transport limits.
+Blue indicates Known, green Well Known and orange unknown. Similarity is not a probability.
+Filters select whole images. CSV includes all faces of matching images and may contain names
+and basenames. Keep it private. No runtime or weights are included in the public archive.

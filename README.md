@@ -4,7 +4,7 @@ Local face recognition integration for Home Assistant.
 
 ## Status
 
-Version 0.2.0 is a functional private-test prototype. Diagnostic mode keeps
+Version 0.3.0 is a functional private-test prototype. Diagnostic mode keeps
 the 0.1 acquisition checks; native mode adds local YuNet detection, Intel
 Retail 0095 embeddings, a persistent administrator-managed gallery, manual
 and motion-triggered recognition, and explicit Home Assistant results. The

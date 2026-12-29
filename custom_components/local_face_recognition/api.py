@@ -153,6 +153,12 @@ def async_register_gallery_commands(hass):
     if data.get("ws_registered"):
         return
     commands = (
+        ("test_sources", {}, handle_sources),
+        ("test", {vol.Required("entry_id"): str, vol.Optional("image_base64"): str,
+                  vol.Required("threshold"): vol.Any(int, float),
+                  vol.Required("margin"): vol.Any(int, float),
+                  vol.Required("side"): vol.In(["640", "1280"]),
+                  vol.Required("use_roi"): bool}, handle_test),
         ("list", {}, handle_list),
         ("create_person", {vol.Required("name"): str,
                            vol.Required("category_id"): vol.In(["known", "well_known"])},
@@ -174,3 +180,96 @@ def async_register_gallery_commands(hass):
             await _handler(hass, connection, msg)
         websocket_api.async_register_command(hass, command)
     data["ws_registered"] = True
+
+
+def _sources(hass):
+    from . import resolve
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        runtime = getattr(entry, "runtime_data", None)
+        if runtime and not runtime.closed and runtime.runtime_info:
+            yield entry.entry_id, runtime, resolve(hass, entry.data["source"])
+
+
+async def handle_sources(hass, connection, msg):
+    if not _is_admin(connection):
+        return _deny(connection, msg)
+    connection.send_result(msg["id"], [
+        dict(entry_id=key, source=source or "—", side=runtime.options["detector_side"],
+             threshold=runtime.options["threshold"], margin=runtime.options["margin"])
+        for key, runtime, source in _sources(hass)
+    ])
+
+
+def _probe(info, document, source, roi, msg, snapshot):
+    from base64 import b64encode
+    from time import monotonic
+    from uuid import uuid4
+    from .engine import Request
+    from .native import NativeEngine, test_result
+
+    start = monotonic()
+    content = snapshot
+    if "image_base64" in msg:
+        encoded = msg["image_base64"]
+        if len(encoded) > ((MAX_BYTES + 2) // 3) * 4:
+            raise ValueError("size")
+        content = b64decode(encoded, validate=True)
+    request = Request(uuid4(), source or "upload", 1)
+    engine = NativeEngine(ROOT, info, mode="economy", detector_side=msg["side"],
+                          roi=roi, threshold=msg["threshold"], margin=msg["margin"])
+    try:
+        result = test_result(request, engine.process(request, content, document), document)
+    finally:
+        engine.close()
+    result["ms"] = round((monotonic() - start) * 1000)
+    if snapshot is not None:
+        result["preview"] = b64encode(snapshot).decode("ascii")
+    return result
+
+
+async def handle_test(hass, connection, msg):
+    """One disposable worker. Do not enter the live scan/event path."""
+    import asyncio
+    from homeassistant.components import camera, image
+    if not _is_admin(connection):
+        return _deny(connection, msg)
+    def fail(code):
+        connection.send_error(msg["id"], code, "Recognition test unavailable")
+    if not (0 < msg["threshold"] <= 1 and 0 <= msg["margin"] <= 1):
+        return fail("invalid_settings")
+    data = hass.data[DOMAIN]
+    sources = list(_sources(hass))
+    if data.get("testing") or any(rt.task for _, rt, _ in sources):
+        return fail("busy")
+    selected = next((row for row in sources if row[0] == msg["entry_id"]), None)
+    if not selected:
+        return fail("source_unavailable")
+    _, runtime, source = selected
+    data["testing"] = True
+    future = None
+    try:
+        snapshot = None
+        if "image_base64" not in msg:
+            if not source:
+                return fail("source_unavailable")
+            adapter = camera if source.startswith("camera.") else image
+            async with asyncio.timeout(5):
+                snapshot = (await adapter.async_get_image(hass, source, timeout=5)).content
+        document = await runtime._gallery_document()
+        if runtime.closed or runtime.task:
+            return fail("busy")
+        roi = runtime.options["roi"] if msg["use_roi"] else None
+        future = hass.async_add_executor_job(
+            _probe, runtime.runtime_info, document, source, roi, msg, snapshot)
+        future.add_done_callback(lambda _: data.pop("testing", None))
+        result = await asyncio.shield(future)
+    except (ValueError, OSError, binascii.Error):
+        return fail("invalid_image")
+    except Exception:
+        return fail("test_failed")
+    finally:
+        if future is None:
+            data.pop("testing", None)
+    if runtime.closed:
+        return fail("source_unavailable")
+    connection.send_result(msg["id"], result)

@@ -21,6 +21,12 @@ class LfrGallery extends HTMLElement {
   }
 
   disconnectedCallback() {
+    this._test?.destroy();
+    this._test = null;
+    if (this.shadowRoot) {
+      this.shadowRoot.querySelector('#test').hidden=true;
+      this.shadowRoot.querySelector('main').hidden=false;
+    }
     this._loaded = false;
   }
 
@@ -46,6 +52,9 @@ class LfrGallery extends HTMLElement {
         .muted{opacity:.72;font-size:14px} .error{color:#a33;white-space:pre-wrap}
         ul{padding-left:20px} li{margin:4px 0}
       </style>
+      <nav class="row" style="max-width:920px;margin:12px auto;padding:0 24px">
+        <button id="normal">Gallery</button><button class="primary" id="check">Recognition test</button>
+      </nav>
       <main>
         <small>LOCAL FACE RECOGNITION</small>
         <h1 id="title"></h1>
@@ -61,11 +70,24 @@ class LfrGallery extends HTMLElement {
           <p id="threshold-note" class="muted"></p>
         </div>
         <div id="people"></div>
-      </main>`;
+      </main><main id="test" hidden></main>`;
     const find = (selector) => root.querySelector(selector);
+    find('#check').onclick=()=>{
+      find('main').hidden=true;
+      find('#test').hidden=false;
+      this._test ??= new RecognitionTest(this,find('#test'));
+    };
+    find('#normal').onclick=()=>{
+      if(this._test?.running) this._test.paused=true;
+      find('main').hidden=false;
+      find('#test').hidden=true;
+      this._test?.progress();
+    };
     const lang = () => this._lang || navigator.language || "en";
     const ru = () => lang().startsWith("ru");
     const setText = () => {
+      find('#normal').textContent=this.t('Gallery','Галерея');
+      find('#check').textContent=this.t('Recognition test','Проверка распознавания');
       find("#title").textContent = ru() ? "Галерея LFR" : "LFR Gallery";
       find("#intro").textContent = ru()
         ? "Управление людьми и эталонами. Фотографии не сохраняются: вычисляется только локальный вектор. Обязательны права администратора."
@@ -250,3 +272,306 @@ class LfrGallery extends HTMLElement {
   }
 }
 if (!customElements.get("lfr-gallery")) customElements.define("lfr-gallery", LfrGallery);
+
+class RecognitionTest {
+  constructor(host, root) {
+    this.host = host;
+    this.root = root;
+    this.urls = [];
+    this.rows = [];
+    this.files = [];
+    this.page = 0;
+    this.t = host.t.bind(host);
+    const t = this.t, $ = this.get = id => root.querySelector('#'+id);
+    root.innerHTML = `
+      <style>
+        #test fieldset{border:0;padding:0;margin:0;min-width:0}
+        #test button:disabled{opacity:.5;cursor:default}
+        #test select,#test input{padding:6px;border:1px solid #888;border-radius:6px;max-width:100%}
+        #test input[type=number]{width:5em}
+        #test option{color:CanvasText;background:Canvas}
+        #test progress{width:100%;accent-color:#078982}
+        #cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:10px}
+        #cards article{overflow-wrap:anywhere;margin:0}
+        #cards img{display:block;width:100%;image-orientation:from-image}
+        #cards b{position:absolute;box-sizing:border-box;border:3px solid}
+        #cards i{font:700 14px system-ui;padding:1px 4px;color:white;background:#111}
+      </style>
+      <h1>${t('Recognition test','Проверка распознавания')}</h1>
+      <p>${t('Start sends each image to this Home Assistant server for temporary processing. On the demo this is clo-app01. No enrollment or automation events.',
+      'После нажатия «Начать» снимки по одному отправятся на сервер Home Assistant (в демо — clo-app01). Фото не сохраняются, эталоны не меняются, автоматизации не запускаются.')}</p>
+      <fieldset id="setup">
+      <div class="row">
+        <button id="pick">${t('Choose photos','Выбрать фото')}</button>
+        <button id="dir">${t('Choose folder','Выбрать папку')}</button>
+        <input hidden multiple type="file" id="photos" accept="image/jpeg,image/png">
+        <input hidden multiple type="file" id="folder" webkitdirectory>
+        <button id="snapshot">${t('Camera frame','Кадр с камеры')}</button>
+        <span class="muted">JPEG / PNG · Ctrl+V · 8 MiB · 12 MP</span>
+      </div>
+      <div class="row"><select id="source" aria-label="Source"></select>
+        <label>${t('Threshold','Порог')} <input type="number" id="cut" min="0.000001" max="1" step="any" required></label>
+        <label>${t('Margin','Отрыв')} <input type="number" id="gap" min="0" max="1" step="any" required></label>
+        <select id="side" aria-label="YuNet"><option value="640">YuNet 640</option><option value="1280">YuNet 1280</option></select>
+        <label><input id="roi" type="checkbox">${t('Configured ROI','Использовать зону камеры')}</label>
+      </div></fieldset>
+      <div class="row">
+        <button class="primary" id="start">${t('Start','Начать')}</button>
+        <button id="pause"></button><button id="stop">${t('Cancel','Отменить')}</button>
+        <button id="clear">${t('Clear','Очистить')}</button><button id="csv">CSV</button>
+      </div>
+      <progress id="bar" value="0" max="1"></progress>
+      <div id="progress" role="status"></div><div id="notice" class="error"></div>
+      <p id="stats"></p>
+      <div class="row">
+        <select id="kind"></select><select id="person"></select>
+        <label>${t('Similarity','Сходство')} <input type="number" id="low" placeholder="0" step=".01"> — <input type="number" id="high" placeholder="1" step=".01"></label>
+        <select id="order"></select>
+      </div>
+      <div class="row"><button id="prev">←</button><span id="pages"></span><button id="next">→</button></div>
+      <div id="cards"></div>`;
+    this.labels = {all:t('All results','Все результаты'), known:'Known', well_known:'Well Known',
+      unknown:t('Unknown','Неизвестный'), nofaces:t('No faces','Нет лиц'), error:t('Error','Ошибка')};
+    for (const [key,label] of Object.entries(this.labels)) $('kind').add(new Option(label,key));
+    $('person').add(new Option(t('All people','Все люди'),''));
+    for (const label of [t('Selection order','По выбору'),t('Filename','По имени файла'),
+      t('Similarity ↓','Сходство ↓'),t('Similarity ↑','Сходство ↑')]) $('order').add(new Option(label));
+    for (const id of ['kind','person','low','high','order']) $(id).onchange = () => {this.page=0;this.render()};
+    $('prev').onclick = () => {this.page--;this.render()};
+    $('next').onclick = () => {this.page++;this.render()};
+    $('pick').onclick = () => $('photos').click();
+    $('dir').hidden = !('webkitdirectory' in $('folder'));
+    $('dir').onclick = () => $('folder').click();
+    for (const id of ['photos','folder']) $(id).onchange = () => {
+      this.select([...$(id).files].filter(f=>/\.(jpe?g|png)$/i.test(f.name)));
+      $(id).value='';
+    };
+    this.paste = e => {
+      if (!root.hidden && !this.running) {
+        const files=[...e.clipboardData.files].filter(f=>['image/jpeg','image/png'].includes(f.type));
+        if(files.length) this.select(files);
+      }
+    };
+    document.addEventListener('paste',this.paste);
+    $('snapshot').onclick = () => this.select([null]);
+    $('start').onclick = () => this.run();
+    $('clear').onclick = () => this.select([]);
+    $('pause').onclick = () => {this.paused=!this.paused;this.progress()};
+    $('stop').onclick = () => {this.stop=true;this.progress()};
+    $('csv').onclick = () => this.export();
+    this.progress();
+    this.sources();
+  }
+
+  async sources() {
+    const $=this.get;
+    try {
+      const list=await this.host.call('test_sources');
+      if (!list.length) throw Error();
+      for (const s of list) $('source').add(new Option(s.source,s.entry_id));
+      $('source').onchange=()=>{
+        const s=list[$('source').selectedIndex];
+        $('cut').value=s.threshold;
+        $('gap').value=s.margin;
+        $('side').value=s.side;
+      };
+      $('source').onchange();
+      this.progress();
+    } catch {
+      $('notice').textContent=this.t('No ready native source. Reopen the panel.','Нет готового источника native. Откройте панель заново.');
+    }
+  }
+
+  release() {
+    this.urls.forEach(url=>URL.revokeObjectURL(url));
+    this.urls=[];
+  }
+
+  destroy() {
+    document.removeEventListener('paste',this.paste);
+    this.stop=true;
+    this.dead=true;
+    this.release();
+    this.files=[];
+    this.rows=[];
+    this.root.replaceChildren();
+  }
+
+  select(files) {
+    if (this.running) return;
+    const $=this.get;
+    this.files=files;
+    this.rows=[];
+    this.people=new Map();
+    this.page=0;
+    this.elapsed=0;
+    this.stop=false;
+    $('person').length=1;
+    $('kind').selectedIndex=0;
+    $('low').value=$('high').value='';
+    if ($('source').value) $('notice').textContent='';
+    this.render();
+    this.progress();
+  }
+
+  progress() {
+    const $=this.get,t=this.t,n=this.rows.length,total=this.files.length;
+    $('setup').disabled=!!this.running;
+    $('start').disabled=!!this.running || !total || !$('source').value;
+    $('clear').disabled=!!this.running;
+    $('pause').disabled=$('stop').disabled=!this.running || !!this.stop;
+    $('pause').textContent=this.paused?t('Resume','Продолжить'):t('Pause','Пауза');
+    $('csv').disabled=!n;
+    $('bar').value=total?n/total:0;
+    const sec=Math.round((this.elapsed||0)/1000);
+    const state=this.stop?t('Cancelled','Отменено'):this.paused?t('Paused','Пауза'):
+      n===total && n?t('Finished','Готово'):this.files[0]===null?t('Camera','Камера'):t('Photos','Фото');
+    $('progress').textContent=state+' · '+n+' / '+total+' · '+Math.floor($('bar').value*100)+'% · '+sec+' s'+
+      (n && this.running && !this.stop?' · ETA '+Math.round(this.elapsed*(total-n)/n/1000)+' s':'');
+  }
+
+  async run() {
+    const $=this.get;
+    if(this.running || !$('cut').reportValidity() || !$('gap').reportValidity()) return;
+    this.select(this.files);
+    this.options={entry_id:$('source').value,threshold:+$('cut').value,margin:+$('gap').value,
+      side:$('side').value,use_roi:$('roi').checked};
+    this.running=true;
+    this.paused=false;
+    this.progress();
+    const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+    let refresh=0;
+    try {
+      for(const file of this.files) {
+        while(this.paused && !this.stop) await sleep(120);
+        if(this.stop) break;
+        const start=performance.now();
+        let row={file,name:file?.name || 'camera',faces:[]};
+        try {
+          const data={...this.options};
+          if(file) {
+            if(!file.size || file.size>8388608) throw {code:'invalid_size'};
+            data.image_base64=await new Promise((resolve,reject)=>{
+              const reader=new FileReader();
+              reader.onerror=()=>reject({code:'read_failed'});
+              reader.onload=()=>resolve(reader.result.split(',')[1]);
+              reader.readAsDataURL(file);
+            });
+          }
+          for(let retry=0;!this.stop;retry++) {
+            try {
+              const result=await this.host.call('test',data);
+              if(this.dead) return;
+              if(result.preview) {
+                row.file=new Blob([Uint8Array.from(atob(result.preview),c=>c.charCodeAt(0))]);
+                delete result.preview;
+              }
+              Object.assign(row,result);
+              break;
+            } catch(e) {
+              if(e.code!=='busy'||retry>=10) throw e;
+              await sleep(500);
+            }
+          }
+        } catch(e) {row.error=e?.code || 'test_failed'}
+        if(this.stop || this.dead) break;
+        this.elapsed+=performance.now()-start;
+        this.rows.push(row);
+        for(const f of row.faces) if(f.person_id) {
+          if(!this.people.has(f.person_id)) $('person').add(new Option(f.name,f.person_id));
+          this.people.set(f.person_id,f.name);
+        }
+        if(performance.now()>refresh) {
+          this.progress();
+          this.render();
+          refresh=performance.now()+400;
+        }
+      }
+    } finally {
+      this.running=this.paused=false;
+      if(!this.dead) {this.progress();this.render()}
+    }
+  }
+
+  render() {
+    const $=this.get,t=this.t;
+    const faces=this.rows.flatMap(r=>r.faces);
+    const counts=this.rows.filter(r=>!r.error && !r.faces.length).length;
+    $('stats').textContent=[
+      t('Images with faces','Фото с лицами')+' '+this.rows.filter(r=>r.faces.length).length,
+      this.labels.nofaces+' '+counts,this.labels.error+' '+this.rows.filter(r=>r.error).length,
+      t('Faces','Лиц')+' '+faces.length,this.labels.unknown+' '+faces.filter(f=>!f.person_id).length,
+      ...Array.from(this.people,([id,name])=>name+' × '+faces.filter(f=>f.person_id===id).length)
+    ].join(' · ');
+    const kind=$('kind').value,person=$('person').value;
+    const filtered=this.rows.filter(row=>{
+      if(!row.faces.length) return !person && !$('low').value && !$('high').value &&
+        (kind==='all'||kind===(row.error?'error':'nofaces'));
+      return row.faces.some(f=>(kind==='all'||kind===f.category) && (!person||person===f.person_id) &&
+        (!$('low').value||f.score>=+$('low').value) && (!$('high').value||f.score<=+$('high').value));
+    });
+    const order=$('order').selectedIndex;
+    const score=r=>Math.max(-1,...r.faces.map(f=>f.score??-1));
+    if(order===1) filtered.sort((a,b)=>a.name.localeCompare(b.name));
+    if(order>=2) filtered.sort((a,b)=>(order===2?-1:1)*(score(a)-score(b)));
+    this.filtered=filtered;
+    const pages=Math.max(1,Math.ceil(filtered.length/6));
+    this.page=Math.max(0,Math.min(pages-1,this.page));
+    $('pages').textContent=(this.page+1)+' / '+pages+' · '+filtered.length;
+    $('prev').disabled=!this.page;
+    $('next').disabled=this.page+1>=pages;
+    $('csv').disabled=!filtered.length;
+    this.release();
+    $('cards').replaceChildren();
+    function add(parent,tag,text='') {
+      const node=document.createElement(tag);
+      node.textContent=text;
+      parent.append(node);
+      return node;
+    }
+    for(const r of filtered.slice(this.page*6,this.page*6+6)) {
+      const card=add($('cards'),'article');
+      card.className='card';
+      add(card,'strong',r.name);
+      if(r.error) {add(card,'div',this.labels.error+' · '+r.error);continue}
+      const frame=add(card,'div');
+      frame.style.position='relative';
+      const url=URL.createObjectURL(r.file);
+      this.urls.push(url);
+      add(frame,'img').src=url;
+      add(card,'div',r.width+' × '+r.height+' · '+r.ms+' ms · '+t('Threshold ','Порог ')+this.options.threshold+' · '+t('Faces ','Лиц ')+r.faces.length).className='muted';
+      if(!r.faces.length) add(card,'div',this.labels.nofaces);
+      if(r.reason) add(card,'div',r.reason);
+      r.faces.forEach((f,i)=>{
+        const color={known:'#2694ff',well_known:'#00c483',unknown:'#ff942b'}[f.category];
+        const [x,y,x2,y2]=f.box;
+        const box=add(frame,'b');
+        Object.assign(box.style,{left:x/r.width*100+'%',top:y/r.height*100+'%',
+          width:(x2-x)/r.width*100+'%',height:(y2-y)/r.height*100+'%',borderColor:color});
+        add(box,'i',String(i+1));
+        const line=add(card,'div',(i+1)+' · '+(f.name?f.name+' · ':'')+this.labels[f.category]+
+          (f.score==null?'':' · '+f.score.toFixed(4)));
+        line.style.borderLeft='5px solid '+color;
+        line.style.paddingLeft='8px';
+      });
+    }
+  }
+
+  export() {
+    const o=this.options;
+    const lines=[['file','face','category','name','similarity','threshold','margin','side','roi','ms']];
+    for(const r of this.filtered) (r.faces.length?r.faces:[{}]).forEach((f,i)=>
+      lines.push([r.name,r.faces.length?i+1:'',f.category||r.error||'nofaces',f.name,f.score,
+        o.threshold,o.margin,o.side,o.use_roi,r.ms]));
+    const quote=v=>{
+      const s=String(v??'').replace(/[\r\n\t]/g,' ');
+      return '"'+(/^\s*[=+@-]/.test(s)?"'":"")+s.replaceAll('"','""')+'"';
+    };
+    const csv=lines.map(line=>line.map(quote).join(',')).join('\r\n');
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv;charset=utf-8'}));
+    a.download='lfr-test.csv';
+    a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  }
+}

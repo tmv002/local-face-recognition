@@ -257,3 +257,25 @@ while True:
                            request.frame_id, timeout=0.2)
         self.assertEqual(caught.exception.code, "timeout")
         worker.kill()
+
+
+class TestReadOnlyProjection(unittest.TestCase):
+    def test_private_projection(self):
+        from engine import Face, Reply
+        from native import test_result
+        request = Request(uuid4(), "upload", 1)
+        pid = uuid4()
+        doc = {"people": [{"person_id": str(pid), "enabled": True, "name": "Ada",
+                           "category_id": "known", "references": ["sensitive"]}]}
+        reply = Reply(request, 100, 100, (
+            Face(uuid4(), pid, .72, (10, 10, 50, 50)),
+            Face(uuid4(), None, .21, (50, 50, 80, 80))))
+        result = test_result(request, reply, doc)
+        self.assertNotIn("sensitive", str(result))
+        self.assertEqual(result["faces"][0]["name"], "Ada")
+        self.assertEqual(result["faces"][1], {"box": [50, 50, 80, 80], "category": "unknown"})
+        with self.assertRaises(ValueError):
+            test_result(Request(uuid4(), "upload", 1), reply, doc)
+        doc["people"][0]["enabled"] = False
+        with self.assertRaises(KeyError):
+            test_result(request, reply, doc)

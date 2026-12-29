@@ -10,6 +10,8 @@ and this project adheres to
 
 ### Added
 
+- 0.3.0 private prototype adds admin-only photo, folder and camera recognition tests with session controls and filtered CSV export.
+
 - Functional prototype 0.2.0: Config/Options Flow for source, motion, ROI,
   YuNet 640/1280, economy/performance mode, engine mode, experimental threshold
   and candidate margin; v0.1.x entry migration; persistent local gallery with

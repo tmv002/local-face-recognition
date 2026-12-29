@@ -395,3 +395,22 @@ def extract_reference(root, info, jpeg, *, detector_side="640", timeout=REQUEST_
         return [round(float(value) / norm, 12) for value in vector]
     finally:
         worker.close()
+
+
+def test_result(request, reply, document):
+    """Project validated observations onto a private, read-only UI response."""
+    try:
+        from .engine import validate
+    except ImportError:
+        from engine import validate
+    validate(request, reply)
+    people = {p["person_id"]: p for p in document["people"] if p["enabled"]}
+    faces = []
+    for face in reply.faces:
+        item = {"box": list(face.bbox), "category": "unknown"}
+        if face.person_id is not None:
+            person = people[str(face.person_id)]
+            item.update(name=person["name"], category=person["category_id"],
+                        score=face.score, person_id=str(face.person_id))
+        faces.append(item)
+    return dict(width=reply.width, height=reply.height, faces=faces, reason=reply.reason)

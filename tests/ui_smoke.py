@@ -27,4 +27,28 @@ with sync_playwright() as p:
   print(t.locator('output').inner_text())
   t.locator('#clear').click()
   assert src.is_hidden()
+ gpage=b.new_page(viewport={'width':1000,'height':800})
+ gpage.set_content('<lfr-gallery></lfr-gallery>')
+ gpage.add_script_tag(path='custom_components/local_face_recognition/gallery.js')
+ gpage.evaluate("""() => {
+   window.calls = [];
+   const gallery = document.querySelector('lfr-gallery');
+   gallery.hass = {
+     language: 'en',
+     callWS: async (msg) => {
+       window.calls.push(msg);
+       if (msg.type.endsWith('/list')) return {
+         people: [{person_id: 'p1', name: 'Synthetic Known', category_id: 'known',
+                   category_name: 'Known', enabled: true,
+                   references: [{reference_id: 'r1', created_at: '2026-12-29T00:00:00Z'}]}],
+         engine: null, runtime: {available: true, reason: null}
+       };
+       return {};
+     }
+   };
+ }""")
+ gpage.wait_for_function("() => document.querySelector('lfr-gallery').shadowRoot.textContent.includes('Synthetic Known')")
+ text=gpage.locator('lfr-gallery').evaluate("el => el.shadowRoot.textContent")
+ assert 'Known' in text and 'Add reference photo' in text, text
+ assert gpage.evaluate("() => window.calls.some(c => c.type === 'local_face_recognition/gallery/list')")
  b.close()

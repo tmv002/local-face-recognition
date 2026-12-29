@@ -35,6 +35,96 @@ compare up to eleven manual regions. No file is submitted to Home Assistant.
 This interaction study does not detect faces or apply the crop to scans.
 Use Clear to discard the image. Check touch input and desktop pointer input.
 
+## 0.2.0 functional private prototype
+
+Version 0.2.0 keeps the diagnostic mode as the safe default for existing and
+new entries and adds an explicit native mode for a separately assembled private
+runtime. The public repository contains no model weights or native binary.
+Without `runtime/runtime.json` and its verified runtime files, native mode
+loads the config entry with an explicit `runtime_missing`/`unsupported_abi`
+status and keeps all settings; it never downloads a model silently.
+
+### Configuration
+
+The config and options flows configure:
+
+- camera or image source, optional motion trigger (`binary_sensor` or
+  `input_boolean`) and explicit automatic opt-in;
+- engine mode `diagnostic` (default) or `native`;
+- YuNet detector resolution `640` (default) or explicit `1280`; there is no
+  automatic resolution retry;
+- worker mode `economy` (default) or `performance`;
+- optional ROI percentages (left/top/right/bottom; full frame by default);
+- experimental similarity threshold and candidate margin. They are
+  configurable model-specific test controls, not validated production
+  defaults; similarity is a cosine score, not a probability. Native mode
+  requires an explicitly entered threshold.
+
+Options changes reload the entry and restart its worker between series.
+Existing v0.1.x entries migrate to version 2 with source and motion identity
+preserved and diagnostic mode, full-frame ROI, YuNet 640 and economy defaults.
+
+### Local gallery
+
+The administrator-only **LFR Gallery** panel (or the
+`local_face_recognition/gallery/*` websocket commands) creates people with a
+display name and Known or Well Known category, uploads JPEG/PNG reference
+photographs, stores multiple references, enables/disables people, removes
+references and deletes people. Uploaded photographs are validated and only a
+local normalized embedding is stored; raw photographs are not retained by
+this prototype. Reference images with zero or multiple detected faces are
+rejected (explicit multi-face selection is not implemented yet). No vectors
+are returned by gallery listings, entities or events.
+
+The gallery is stored atomically at
+`/config/.storage/local_face_recognition/gallery.json`, outside `www` and
+outside the integration directory, and is bound to the runtime engine/model
+digest and preprocessing metadata. Single-reference recognition uses the
+reference vector; multiple references use their normalized centroid.
+Deleting a reference or person scrubs the associated active and backup index
+records and writes the next generation atomically. Existing gallery data is
+retained across HA restart, component update/rollback and HACS removal.
+
+### Recognition and results
+
+Manual `local_face_recognition.scan` and authorized motion rising edges acquire
+one frame (5-second acquisition timeout, 8 MiB/12 MP decode limit), apply the
+ROI, run YuNet once, align five landmarks, compute a Retail 0095 embedding and
+compare against all enabled profiles. Categories never affect ranking;
+disabled profiles and candidates below the threshold or margin never expose
+an identity. Multiple detected faces are processed without discarding valid
+detections; accepted profiles are deduplicated in the result while
+`faces_count` and `unknown_count` retain face counts.
+
+Results use the existing metadata fields plus `status` in
+`recognized|unknown|nofaces|busy|unavailable|error|diagnostic_only`,
+`faces_count`, `unknown_count`, allowed `matches`, processing duration,
+`correlation_id` (the request ID) and an optional `reason`. `scan_completed`
+fires once per accepted attempt; accepted faces also fire
+`person_recognized` and visible unknown faces fire `unknown_detected`.
+Entities expose last status, accepted person/category, allowed similarity
+score, faces count, processing time, last successful scan and the manual scan
+button. Unknown, nofaces and error results clear the visible identity.
+
+Native worker lifecycle:
+
+- economy starts lazily on the first frame and releases the process after the
+  series; performance reuses one worker until options/source unload or error;
+- one active attempt per source, with explicit `busy` rejection for a second
+  request;
+- every worker request echoes the 64-byte LFR2 header with series, request
+  and frame UUIDs; mismatched, stale or invalid replies are rejected, the
+  worker is terminated and the next request recovers;
+- runtime checksum, ABI, model digest and execute-bit checks run before the
+  worker starts; corrupt or incompatible artifacts never launch inference;
+- HA runs worker I/O in an executor while the event loop remains responsive.
+
+Recognition is local and offline, never sends data externally, and is not
+physical access control. Do not use a single recognition result as the sole
+condition for a lock, call or other access action. MQTT, archives, unknown
+grouping, multi-frame K>1 confirmation, remote/cloud modes and full stage 07
+gallery UX remain future work.
+
 ## 0.1.1 engine feasibility
 
 A manual or motion scan makes one frame attempt. The service response and

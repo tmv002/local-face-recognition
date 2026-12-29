@@ -1,9 +1,13 @@
-"""One runtime per source. No files, names, network endpoints or frame history."""
+"""Local Face Recognition integration runtime. No cloud calls or retained frames."""
+
 import asyncio
+from datetime import datetime, timezone
+import logging
+from pathlib import Path
 from time import monotonic
+from uuid import uuid4
 
 import probatio as vol
-from pathlib import Path
 from homeassistant.components import camera, image, frontend, panel_custom
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.const import Platform
@@ -12,13 +16,18 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.event import async_track_state_change_event
 
-from uuid import uuid4
 from .engine import Diagnostic, Request, validate
 from .frames import rising
+from .gallery import GalleryError, GalleryStore
+from .result import build_result, error_result
+from .runtime import RuntimeProblem, inspect_runtime
+from .settings import effective_options, migrated_options
 
 DOMAIN = "local_face_recognition"
 PLATFORMS = [Platform.SENSOR, Platform.BUTTON]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+ROOT = Path(__file__).resolve().parent
+_LOGGER = logging.getLogger(__name__)
 
 
 def resolve(hass, key):
@@ -28,15 +37,98 @@ def resolve(hass, key):
     return entry.entity_id if entry else None
 
 
+def get_gallery_store(hass):
+    data = hass.data[DOMAIN]
+    if data.get("gallery_error"):
+        raise GalleryError(data["gallery_error"])
+    if data.get("gallery") is None:
+        path = Path(hass.config.path(".storage/local_face_recognition/gallery.json"))
+        try:
+            data["gallery"] = GalleryStore(path)
+        except GalleryError as error:
+            data["gallery_error"] = error.code
+            raise
+    return data["gallery"]
+
+
+class SourceUnavailable(Exception):
+    pass
+
+
 class Runtime:
     def __init__(self, hass, entry):
         self.hass = hass
         self.entry = entry
-        self.latest = {"status":"idle","count":0}
-        self.engine = Diagnostic()
+        self.options = effective_options(entry.options)
+        self.engine_mode = self.options["engine_mode"]
+        self.latest = {
+            "status": "idle", "count": 0, "faces_count": 0, "unknown_count": 0,
+            "matches": [], "person_name": None, "category_id": None,
+            "category_name": None, "score": None, "elapsed_ms": None,
+            "correlation_id": None,
+        }
+        self.engine = None
+        self.diagnostic = Diagnostic() if self.engine_mode == "diagnostic" else None
+        self.runtime_info = None
+        self.runtime_error = None
+        self.engine_status = "diagnostic" if self.engine_mode == "diagnostic" else "unchecked"
         self.listeners = set()
         self.task = None
         self.closed = False
+        self.last_successful_scan = None
+
+    @property
+    def engine_info(self):
+        return {
+            "engine_mode": self.engine_mode,
+            "engine_status": self.engine_status,
+            "detector_side": self.options["detector_side"],
+            "mode": self.options["mode"],
+            "roi": dict(self.options["roi"]),
+            "threshold_configured": self.options["threshold"] is not None,
+            "margin": self.options["margin"],
+            "runtime_reason": self.runtime_error,
+        }
+
+    async def async_initialize(self):
+        if self.engine_mode == "diagnostic":
+            return
+        if self.options["threshold"] is None:
+            self.runtime_error = "threshold_required"
+            self.engine_status = "unavailable"
+            return
+        try:
+            info = await self.hass.async_add_executor_job(inspect_runtime, ROOT)
+        except RuntimeProblem as error:
+            self.runtime_error = error.code
+            self.engine_status = "unavailable"
+            return
+        def make_engine():
+            from .native import NativeEngine
+            return NativeEngine(
+                ROOT, info, mode=self.options["mode"],
+                detector_side=self.options["detector_side"], roi=self.options["roi"],
+                threshold=self.options["threshold"], margin=self.options["margin"],
+            )
+        try:
+            engine = await self.hass.async_add_executor_job(make_engine)
+        except (RuntimeProblem, ImportError, OSError, ValueError) as error:
+            self.runtime_error = error.code if isinstance(error, RuntimeProblem) else "runtime_dependencies"
+            self.engine_status = "unavailable"
+            return
+        self.engine = engine
+        self.runtime_info = info
+        self.runtime_error = None
+        self.engine_status = "ready"
+
+    async def async_close(self):
+        self.closed = True
+        if self.task:
+            self.task.cancel()
+            await asyncio.gather(self.task, return_exceptions=True)
+            self.task = None
+        if self.engine is not None:
+            await self.hass.async_add_executor_job(self.engine.close)
 
     @callback
     def motion(self, event):
@@ -46,90 +138,197 @@ class Runtime:
 
     async def scan(self):
         if self.closed or self.task:
-            return {"status":"busy"}
+            return {"status": "busy", "reason": "busy"}
         self.task = self.entry.async_create_task(self.hass, self.capture(0), "manual capture")
         return await self.task
+
+    async def _gallery_document(self):
+        def snapshot():
+            return get_gallery_store(self.hass).snapshot()
+        return await self.hass.async_add_executor_job(snapshot)
+
+    async def _native_reply(self, request, content):
+        gallery = await self._gallery_document()
+        future = self.hass.async_add_executor_job(self.engine.process, request, content, gallery)
+        try:
+            async with asyncio.timeout(15):
+                reply = await future
+        except TimeoutError as error:
+            await self.hass.async_add_executor_job(self.engine.abort)
+            try:
+                await asyncio.wait_for(future, timeout=2)
+            except Exception:
+                pass
+            from .native import WorkerError
+            raise WorkerError("timeout") from error
+        return reply, gallery
 
     async def capture(self, delay):
         try:
             await asyncio.sleep(delay)
+            if self.closed:
+                raise asyncio.CancelledError
             start = monotonic()
-            source = resolve(self.hass,self.entry.data["source"])
-            request = Request(uuid4(), source, 1)
-            result = {**request.metadata(), "schema_version":1, "status":"error","count":self.latest["count"]+1}
+            source = resolve(self.hass, self.entry.data["source"])
+            request = Request(uuid4(), source or "", 1)
+            count = int(self.latest.get("count", 0)) + 1
+            result = error_result(request, count, "capture_failed")
             try:
-                if not source or not self.hass.states.get(source) or self.hass.states.get(source).state in ("unknown","unavailable"):
-                    raise HomeAssistantError()
-                adapter = camera if source.startswith("camera.") else image
-                async with asyncio.timeout(5):
-                    frame = await adapter.async_get_image(self.hass,source,timeout=5)
-                    reply = await self.hass.async_add_executor_job(self.engine.process,request,frame.content)
-                    validate(request, reply)
-                    if not reply.diagnostic:
-                        raise ValueError("unsupported engine")
-                result.update(status="diagnostic_only",width=reply.width,height=reply.height)
+                if self.engine_mode == "native" and self.runtime_error:
+                    result = error_result(request, count, self.runtime_error, status="unavailable")
+                elif not source or self.hass.states.get(source) is None \
+                        or self.hass.states.get(source).state in ("unknown", "unavailable"):
+                    raise SourceUnavailable()
+                else:
+                    adapter = camera if source.startswith("camera.") else image
+                    async with asyncio.timeout(5):
+                        frame = await adapter.async_get_image(self.hass, source, timeout=5)
+                    if self.engine_mode == "diagnostic":
+                        reply = await self.hass.async_add_executor_job(
+                            self.diagnostic.process, request, frame.content)
+                        validate(request, reply)
+                        result = build_result(request, reply, None, count=count,
+                                              elapsed_ms=(monotonic() - start) * 1000)
+                    else:
+                        reply, gallery = await self._native_reply(request, frame.content)
+                        validate(request, reply)
+                        result = build_result(request, reply, gallery, count=count,
+                                              elapsed_ms=(monotonic() - start) * 1000)
             except TimeoutError:
-                result["reason"] = "timeout"
+                result = error_result(request, count, "timeout", status="error")
+            except SourceUnavailable:
+                result = error_result(request, count, "source_unavailable", status="unavailable")
+            except GalleryError as error:
+                status = "unavailable" if error.code in (
+                    "gallery_corrupt", "threshold_required", "engine_mismatch") else "error"
+                result = error_result(request, count, error.code, status=status)
             except HomeAssistantError:
-                result["reason"] = "source_unavailable"
-            except Exception:
-                result["reason"] = "capture_failed"
-            result["elapsed_ms"] = int((monotonic()-start)*1000)
+                result = error_result(request, count, "source_unavailable", status="unavailable")
+            except ValueError as error:
+                code = str(error) if str(error) in ("threshold_required",) else "invalid_image"
+                result = error_result(request, count, code, status="error")
+            except Exception as error:
+                from .native import WorkerError
+                if isinstance(error, WorkerError):
+                    result = error_result(request, count, error.code, status="error")
+                else:
+                    _LOGGER.warning("Local scan failed: %s", type(error).__name__)
+                    result = error_result(request, count, "capture_failed", status="error")
+            result["elapsed_ms"] = int((monotonic() - start) * 1000)
             if self.closed:
                 raise asyncio.CancelledError
             self.latest = result
-            self.hass.bus.async_fire(DOMAIN + "_scan_completed", dict(result))
+            if result["status"] in ("recognized", "unknown", "nofaces", "diagnostic_only"):
+                self.last_successful_scan = datetime.now(timezone.utc)
+            self._publish(result)
             for listener in tuple(self.listeners):
                 listener()
             return dict(result)
         finally:
             self.task = None
 
+    def _publish(self, result):
+        self.hass.bus.async_fire(DOMAIN + "_scan_completed", dict(result))
+        if result["status"] == "recognized":
+            for match in result.get("matches", []):
+                payload = {
+                    "schema_version": 1,
+                    "series_id": result["series_id"],
+                    "frame_id": result["frame_id"],
+                    "request_id": result["request_id"],
+                    "source": result["source"],
+                    "observed_at": result["observed_at"],
+                    "correlation_id": result["correlation_id"],
+                    "person_id": match["person_id"],
+                    "person_name": match["person_name"],
+                    "category_id": match["category_id"],
+                    "category_name": match["category_name"],
+                    "score": match["score"],
+                    "metric": match["metric"],
+                    "confirmed_frames": 1,
+                }
+                self.hass.bus.async_fire(DOMAIN + "_person_recognized", payload)
+        if result.get("unknown_count", 0) > 0:
+            self.hass.bus.async_fire(DOMAIN + "_unknown_detected", {
+                "schema_version": 1,
+                "series_id": result["series_id"], "frame_id": result["frame_id"],
+                "request_id": result["request_id"], "source": result["source"],
+                "observed_at": result["observed_at"], "correlation_id": result["correlation_id"],
+                "unknown_count": result["unknown_count"], "faces_count": result["faces_count"],
+            })
+
 
 async def async_setup(hass, config):
     await hass.http.async_register_static_paths([
-        StaticPathConfig("/local_face_recognition/preview.js",str(Path(__file__).with_name("preview.js")),False)
+        StaticPathConfig("/local_face_recognition/preview.js",
+                         str(Path(__file__).with_name("preview.js")), False),
+        StaticPathConfig("/local_face_recognition/gallery.js",
+                         str(Path(__file__).with_name("gallery.js")), False),
     ])
-    hass.data[DOMAIN] = set()
+    hass.data.setdefault(DOMAIN, {"entries": set(), "gallery": None,
+                                  "gallery_error": None, "ws_registered": False})
+
+    from . import api
+    api.async_register_gallery_commands(hass)
 
     async def scan(call):
         entity = call.data["source"]
         for entry in hass.config_entries.async_entries(DOMAIN):
-            if resolve(hass,entry.data["source"])==entity and hasattr(entry,"runtime_data"):
+            if resolve(hass, entry.data["source"]) == entity and hasattr(entry, "runtime_data"):
                 return await entry.runtime_data.scan()
         raise HomeAssistantError("Source is not configured or loaded")
 
     from homeassistant.helpers.service import async_register_admin_service
-    async_register_admin_service(hass, DOMAIN, "scan", scan,
-        schema=vol.Schema({vol.Required("source"):cv.entity_id}),
-        supports_response=SupportsResponse.OPTIONAL)
+    async_register_admin_service(
+        hass, DOMAIN, "scan", scan,
+        schema=vol.Schema({vol.Required("source"): cv.entity_id}),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
     return True
 
 
 async def async_setup_entry(hass, entry):
-    runtime = entry.runtime_data = Runtime(hass,entry)
-    await hass.config_entries.async_forward_entry_setups(entry,PLATFORMS)
-    if not hass.data[DOMAIN]:
-        await panel_custom.async_register_panel(hass,"lfr-preview","lfr-preview",
-            sidebar_title="LFR Preview",sidebar_icon="mdi:crop",
-            module_url="/local_face_recognition/preview.js",require_admin=True)
-    hass.data[DOMAIN].add(entry.entry_id)
-    motion = resolve(hass,entry.options.get("motion"))
+    runtime = entry.runtime_data = Runtime(hass, entry)
+    await runtime.async_initialize()
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    data = hass.data[DOMAIN]
+    if not data["entries"]:
+        await panel_custom.async_register_panel(
+            hass, "lfr-preview", "lfr-preview", sidebar_title="LFR Preview",
+            sidebar_icon="mdi:crop", module_url="/local_face_recognition/preview.js",
+            require_admin=True)
+        await panel_custom.async_register_panel(
+            hass, "lfr-gallery", "lfr-gallery", sidebar_title="LFR Gallery",
+            sidebar_icon="mdi:account-group", module_url="/local_face_recognition/gallery.js",
+            require_admin=True)
+    data["entries"].add(entry.entry_id)
+    motion = resolve(hass, entry.options.get("motion"))
     if motion and entry.options.get("automatic"):
-        entry.async_on_unload(async_track_state_change_event(hass,[motion],runtime.motion))
+        entry.async_on_unload(async_track_state_change_event(hass, [motion], runtime.motion))
     return True
 
 
 async def async_unload_entry(hass, entry):
     runtime = entry.runtime_data
-    runtime.closed = True
-    if runtime.task:
-        runtime.task.cancel()
-        await asyncio.gather(runtime.task,return_exceptions=True)
-    ok = await hass.config_entries.async_unload_platforms(entry,PLATFORMS)
+    await runtime.async_close()
+    ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if ok:
-        hass.data[DOMAIN].discard(entry.entry_id)
-        if not hass.data[DOMAIN]:
-            frontend.async_remove_panel(hass,"lfr-preview")
-    runtime.closed = ok
+        data = hass.data[DOMAIN]
+        data["entries"].discard(entry.entry_id)
+        if not data["entries"]:
+            frontend.async_remove_panel(hass, "lfr-preview")
+            frontend.async_remove_panel(hass, "lfr-gallery")
+    runtime.closed = ok if ok else True
     return ok
+
+
+async def async_migrate_entry(hass, config_entry):
+    if config_entry.version > 2:
+        return False
+    if config_entry.version == 1:
+        options = migrated_options(config_entry.options)
+        hass.config_entries.async_update_entry(
+            config_entry, data=dict(config_entry.data), options=options, version=2)
+        _LOGGER.info("Migrated Local Face Recognition entry %s to version 2",
+                     config_entry.entry_id)
+    return True

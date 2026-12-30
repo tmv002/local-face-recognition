@@ -3,18 +3,41 @@
   "config": {
     "step": {
       "user": {
-        "title": "Source",
+        "title": "Source and local recognition",
         "data": {
           "source": "Camera or image",
           "motion": "Motion trigger",
-          "automatic": "Scan on motion"
+          "automatic": "Scan on motion",
+          "engine_mode": "Recognition engine",
+          "detector_side": "YuNet detector resolution",
+          "mode": "Worker mode",
+          "roi_left": "ROI left (%)",
+          "roi_top": "ROI top (%)",
+          "roi_right": "ROI right (%)",
+          "roi_bottom": "ROI bottom (%)",
+          "threshold": "Experimental similarity threshold",
+          "margin": "Experimental minimum candidate margin",
+          "history_enabled": "Record scan history",
+          "save_recognized": "Save recognized frames",
+          "save_unknown": "Save unknown frames",
+          "save_empty": "Save frames without faces",
+          "history_days": "History days",
+          "photo_days": "Photo days",
+          "photo_mib": "Photo limit (MiB)"
         },
-        "description": "Diagnostics only. No face recognition."
+        "description": "Diagnostic mode preserves the 0.1 diagnostic prototype. Native mode uses the private local runtime when installed. Threshold and margin are experimental prototype values, not validated production defaults. Similarity is not a probability. Photos require history. Annotated frames include areas outside the ROI. Mixed frames require both permissions. Turning off history deletes it. Disabling a photo type deletes those images."
       }
     },
     "error": {
       "invalid_motion": "Select an existing motion trigger",
-      "invalid_source": "Select an existing source"
+      "invalid_source": "Select an existing source",
+      "invalid_engine_mode": "Select a supported engine mode",
+      "invalid_detector_side": "Select YuNet 640 or 1280",
+      "invalid_mode": "Select economy or performance mode",
+      "invalid_roi": "ROI must satisfy 0 ≤ left < right ≤ 100 and 0 ≤ top < bottom ≤ 100",
+      "invalid_threshold": "Similarity threshold must be greater than 0 and at most 1",
+      "invalid_margin": "Candidate margin must be between 0 and 1",
+      "threshold_required": "Native mode requires an explicitly configured experimental similarity threshold"
     },
     "abort": {
       "already_configured": "Source already configured"
@@ -23,22 +46,46 @@
   "options": {
     "step": {
       "init": {
-        "title": "Motion",
+        "title": "Local recognition",
         "data": {
           "motion": "Motion trigger",
-          "automatic": "Scan on motion"
-        }
+          "automatic": "Scan on motion",
+          "engine_mode": "Recognition engine",
+          "detector_side": "YuNet detector resolution",
+          "mode": "Worker mode",
+          "roi_left": "ROI left (%)",
+          "roi_top": "ROI top (%)",
+          "roi_right": "ROI right (%)",
+          "roi_bottom": "ROI bottom (%)",
+          "threshold": "Experimental similarity threshold",
+          "margin": "Experimental minimum candidate margin",
+          "history_enabled": "Record scan history",
+          "save_recognized": "Save recognized frames",
+          "save_unknown": "Save unknown frames",
+          "save_empty": "Save frames without faces",
+          "history_days": "History days",
+          "photo_days": "Photo days",
+          "photo_mib": "Photo limit (MiB)"
+        },
+        "description": "Changes reload this source. Threshold and margin are experimental prototype values, not validated production defaults. YuNet 1280 is explicit; there is no automatic resolution retry. Photos require history. Annotated frames include areas outside the ROI. Mixed frames require both permissions. Turning off history deletes it. Disabling a photo type deletes those images."
       }
     },
     "error": {
       "invalid_motion": "Select an existing motion trigger",
-      "invalid_source": "Select an existing source"
+      "invalid_source": "Select an existing source",
+      "invalid_engine_mode": "Select a supported engine mode",
+      "invalid_detector_side": "Select YuNet 640 or 1280",
+      "invalid_mode": "Select economy or performance mode",
+      "invalid_roi": "ROI must satisfy 0 ≤ left < right ≤ 100 and 0 ≤ top < bottom ≤ 100",
+      "invalid_threshold": "Similarity threshold must be greater than 0 and at most 1",
+      "invalid_margin": "Candidate margin must be between 0 and 1",
+      "threshold_required": "Native mode requires an explicitly configured experimental similarity threshold"
     }
   },
   "services": {
     "scan": {
       "name": "Scan frame",
-      "description": "Check local image acquisition",
+      "description": "Run local diagnostics or recognition on one frame",
       "fields": {
         "source": {
           "name": "Camera or image"

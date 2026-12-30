@@ -16,9 +16,16 @@
           "roi_right": "ROI right (%)",
           "roi_bottom": "ROI bottom (%)",
           "threshold": "Experimental similarity threshold",
-          "margin": "Experimental minimum candidate margin"
+          "margin": "Experimental minimum candidate margin",
+          "history_enabled": "Record scan history",
+          "save_recognized": "Save recognized frames",
+          "save_unknown": "Save unknown frames",
+          "save_empty": "Save frames without faces",
+          "history_days": "History days",
+          "photo_days": "Photo days",
+          "photo_mib": "Photo limit (MiB)"
         },
-        "description": "Diagnostic mode preserves the 0.1 diagnostic prototype. Native mode uses the private local runtime when installed. Threshold and margin are experimental prototype values, not validated production defaults. Similarity is not a probability."
+        "description": "Diagnostic mode preserves the 0.1 diagnostic prototype. Native mode uses the private local runtime when installed. Threshold and margin are experimental prototype values, not validated production defaults. Similarity is not a probability. Photos require history. Annotated frames include areas outside the ROI. Mixed frames require both permissions. Turning off history deletes it. Disabling a photo type deletes those images."
       }
     },
     "error": {
@@ -51,9 +58,16 @@
           "roi_right": "ROI right (%)",
           "roi_bottom": "ROI bottom (%)",
           "threshold": "Experimental similarity threshold",
-          "margin": "Experimental minimum candidate margin"
+          "margin": "Experimental minimum candidate margin",
+          "history_enabled": "Record scan history",
+          "save_recognized": "Save recognized frames",
+          "save_unknown": "Save unknown frames",
+          "save_empty": "Save frames without faces",
+          "history_days": "History days",
+          "photo_days": "Photo days",
+          "photo_mib": "Photo limit (MiB)"
         },
-        "description": "Changes reload this source. Threshold and margin are experimental prototype values, not validated production defaults. YuNet 1280 is explicit; there is no automatic resolution retry."
+        "description": "Changes reload this source. Threshold and margin are experimental prototype values, not validated production defaults. YuNet 1280 is explicit; there is no automatic resolution retry. Photos require history. Annotated frames include areas outside the ROI. Mixed frames require both permissions. Turning off history deletes it. Disabling a photo type deletes those images."
       }
     },
     "error": {

@@ -159,3 +159,34 @@ decoding, process startup, scheduling or shutdown. Enrollment and photo tests
 share an administrator slot. A changed gallery generation during inference
 invalidates the result. An incompatible model requires compatible references.
 The source archive alone still has no native runtime or models.
+
+## 0.4.0 Local history
+
+Open the integration options for each source and enable scan history. All
+history and photo switches default to off. Enable recognized, unknown or
+no-face pictures separately. A mixed frame requires both recognized and
+unknown permissions. An annotated JPEG shows the entire oriented frame,
+including bystanders and areas outside the detection ROI. Only detected
+boxes are marked. Blue means Known, green Well Known and orange unknown.
+Box numbers correspond to the administrator view in LFR Gallery → History.
+An unknown score is the closest candidate similarity, never a confirmed name.
+Similarity is not a probability. No rejected profile identifiers or templates
+are saved. The public scan event contract is unchanged.
+
+The local database per entry lives under /config/.lfr_history. It stores
+manual and motion scans including errors. Gallery tests and enrollment do
+not enter it. Defaults are 90 days for records, 7 days for images and
+1024 MiB of JPEG payload per source. Oldest photos expire first. The DB
+also needs space for metadata, indexes and temporary transactions.
+Cleanup runs at setup, on access, on writes and hourly while loaded.
+Photo revocation removes matching frames. Turning off history or removing
+the entry clears the entry archive. Removing a profile does not delete
+historical images. Its stored ID is no longer resolved to a name.
+Disable history to purge before uninstall. Secure all backups separately.
+HA Recorder and automation traces have independent retention policies.
+
+A bounded background queue drops archive jobs under pressure. Check the
+status sensor history_errors attribute. Photo encoding and space failures
+appear on the record. Neither snapshots nor ranking details are added to
+events or sensor states. History is not an audit-grade record of every
+motion trigger and does not measure identity accuracy without ground truth.

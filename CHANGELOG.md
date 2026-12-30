@@ -8,6 +8,10 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- 0.4.0 adds opt-in local scan history, annotated full frames, per-source retention and an administrator-only viewer.
+
 ### Fixed
 
 - 0.3.1 bounds native pipe writes and shares the timeout across faces. It guards late results, gallery changes and failed platform unloads.

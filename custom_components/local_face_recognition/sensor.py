@@ -51,6 +51,7 @@ class Status(Base):
             "roi": dict(self.runtime.options["roi"]),
             "threshold_configured": self.runtime.options["threshold"] is not None,
             "margin": self.runtime.options["margin"],
+            "history_errors": self.runtime.history_errors,
             "runtime_reason": self.runtime.runtime_error,
         }
 

@@ -1,7 +1,7 @@
 """Local Face Recognition integration runtime. No cloud calls or retained frames."""
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import logging
 import threading
 from pathlib import Path
@@ -17,6 +17,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.event import async_track_state_change_event
 
+from .history import History, allowed, metadata
 from .engine import Diagnostic, Request, validate
 from .frames import rising
 from .gallery import GalleryError, GalleryStore
@@ -82,6 +83,9 @@ class Runtime:
         self.task = None
         self.inference = None
         self.closed = False
+        self.history = History(hass.config.path(".lfr_history"), entry.entry_id, self.options)
+        self.history_jobs = set()
+        self.history_errors = 0
         self.last_successful_scan = None
 
     @property
@@ -97,7 +101,33 @@ class Runtime:
             "runtime_reason": self.runtime_error,
         }
 
+    @callback
+    def maintain_history(self, now=None):
+        if not self.closed and not self.history_jobs:
+            self._queue_history(self.history.cleanup)
+
+    def _queue_history(self, fn, *args):
+        if len(self.history_jobs) >= 2:
+            self.history_errors += 1
+            return
+        future = self.hass.async_add_executor_job(fn, *args)
+        self.history_jobs.add(future)
+
+        @callback
+        def finished(done):
+            self.history_jobs.discard(done)
+            if done.cancelled() or done.exception() is not None:
+                self.history_errors += 1
+                _LOGGER.warning("LFR history operation failed")
+
+        future.add_done_callback(finished)
+
     async def async_initialize(self):
+        try:
+            await self.hass.async_add_executor_job(self.history.cleanup)
+        except Exception:
+            self.history_errors += 1
+            _LOGGER.warning("LFR history cleanup failed")
         if self.engine_mode == "diagnostic":
             return
         if self.options["threshold"] is None:
@@ -144,6 +174,8 @@ class Runtime:
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)
             self.task = None
+        if self.history_jobs:
+            await asyncio.gather(*self.history_jobs, return_exceptions=True)
         if self.inference is not None:
             await asyncio.gather(asyncio.shield(self.inference), return_exceptions=True)
         if self.engine is not None:
@@ -193,6 +225,7 @@ class Runtime:
             source = resolve(self.hass, self.entry.data["source"])
             request = Request(uuid4(), source or "", 1)
             count = int(self.latest.get("count", 0)) + 1
+            reply = frame = None
             result = error_result(request, count, "capture_failed")
             try:
                 if self.engine_mode == "native" and self.runtime_error:
@@ -242,6 +275,14 @@ class Runtime:
             if result["status"] in ("recognized", "unknown", "nofaces", "diagnostic_only"):
                 self.last_successful_scan = datetime.now(timezone.utc)
             self._publish(result)
+            if self.options["history_enabled"]:
+                try:
+                    row = metadata(result, reply, self.options, "motion" if delay else "manual")
+                    save = allowed(self.options, result["status"], result["unknown_count"])
+                    self._queue_history(self.history.write, row, frame.content if save and frame else None)
+                except Exception:
+                    self.history_errors += 1
+                    _LOGGER.warning("LFR history admission failed")
             for listener in tuple(self.listeners):
                 listener()
             return dict(result)
@@ -311,6 +352,10 @@ async def async_setup(hass, config):
 async def async_setup_entry(hass, entry):
     runtime = entry.runtime_data = Runtime(hass, entry)
     await runtime.async_initialize()
+    if runtime.options["history_enabled"]:
+        from homeassistant.helpers.event import async_track_time_interval
+        entry.async_on_unload(async_track_time_interval(
+            hass, runtime.maintain_history, timedelta(hours=1)))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     data = hass.data[DOMAIN]
     if not data["entries"]:
@@ -340,6 +385,11 @@ async def async_unload_entry(hass, entry):
             frontend.async_remove_panel(hass, "lfr-preview")
             frontend.async_remove_panel(hass, "lfr-gallery")
     return ok
+
+
+async def async_remove_entry(hass, entry):
+    store = History(hass.config.path(".lfr_history"), entry.entry_id, {})
+    await hass.async_add_executor_job(store.clear)
 
 
 async def async_migrate_entry(hass, config_entry):

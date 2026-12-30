@@ -240,7 +240,7 @@ def score_people(people, vector, dim=256):
     return scores
 
 
-def match_people(people, vector, threshold, margin=0.0, dim=256):
+def match_people(people, vector, threshold, margin=0.0, dim=256, *, ranking=None):
     if isinstance(threshold, bool) or not isinstance(threshold, (int, float)) \
             or not math.isfinite(threshold) or not 0 < threshold <= 1:
         raise GalleryError("invalid_threshold")
@@ -248,6 +248,8 @@ def match_people(people, vector, threshold, margin=0.0, dim=256):
             or not math.isfinite(margin) or not 0 <= margin <= 1:
         raise GalleryError("invalid_margin")
     scores = score_people(people, vector, dim)
+    if ranking is not None:
+        ranking.extend(value for value, _ in scores[:2])
     if not scores:
         return {"person_id": None, "score": 0.0, "reason": "gallery_empty"}
     best_score, best_person = scores[0]

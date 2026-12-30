@@ -24,6 +24,8 @@ class LfrGallery extends HTMLElement {
     this._test?.destroy();
     this._test = null;
     if (this.shadowRoot) {
+      this.shadowRoot.querySelector('#archive').hidden=true;
+      this.shadowRoot.querySelector('#archive').replaceChildren();
       this.shadowRoot.querySelector('#test').hidden=true;
       this.shadowRoot.querySelector('main').hidden=false;
     }
@@ -32,6 +34,83 @@ class LfrGallery extends HTMLElement {
 
   t(en, ru) {
     return (this._lang || navigator.language || "en").startsWith("ru") ? ru : en;
+  }
+
+  async showHistory(root) {
+    const t=this.t.bind(this);
+    const node=(parent,tag,text='')=>{
+      const e=document.createElement(tag);
+      e.textContent=text;
+      parent.append(e);
+      return e;
+    };
+    const view=document.createElement('section');
+    root.replaceChildren(view);
+    const heading=node(view,'h1',t('Scan history','Журнал сканирований'));
+    const hint=t('Enable history in the integration options.','Включите журнал в настройках интеграции.');
+    const unavailable=t('History unavailable','Журнал недоступен');
+    let sources;
+    try {sources=await this.call('history_sources')} catch {node(view,'p',unavailable);return}
+    if(!sources.length) {node(view,'p',hint);return}
+    const bar=node(view,'div');
+    bar.className='row';
+    const select=node(bar,'select');
+    select.setAttribute('aria-label',heading.textContent);
+    for (const s of sources) select.add(new Option(s.source,s.entry_id));
+    const refresh=node(bar,'button',t('Latest','Последние'));
+    const info=node(view,'p');
+    const photo=node(view,'div');
+    const rows=node(view,'div');
+    const older=node(view,'button',t('Older','Ранее'));
+    let epoch=0, imageEpoch=0;
+    const fetchRows=async before=>{
+      const turn=++epoch, entry_id=select.value;
+      ++imageEpoch;
+      photo.replaceChildren();
+      rows.replaceChildren();
+      older.hidden=true;
+      info.textContent='…';
+      try {
+        const result=await this.call('history',{entry_id,...(before?{before}:{})});
+        if(turn!==epoch||!view.isConnected) return;
+        info.textContent=t('Photos','Снимки')+' · '+(result.photo_bytes/1048576).toFixed(2)+' MiB · '+
+          t('Archive errors','Ошибки архива')+' '+result.errors;
+        if(!result.rows.length) node(rows,'p',t('No records','Нет записей'));
+        for(const record of result.rows) {
+          const card=node(rows,'article');
+          card.className='card';
+          node(card,'strong',new Date(record.observed_at).toLocaleString()+' · '+record.status);
+          node(card,'div',record.trigger+' · '+record.elapsed_ms+' ms · '+t('Faces ','Лиц ')+record.faces_count+
+            ' · '+t('Threshold ','Порог ')+(record.settings.threshold??'—')+' · '+t('Margin ','Отрыв ')+record.settings.margin);
+          const fmt=v=>v==null?'—':v.toFixed(4);
+          record.faces.forEach((face,i)=>{
+            const person=this._data?.people?.find(p=>p.person_id===face.person_id);
+            node(card,'div',[(i+1)+'. '+(person?.name||face.category),face.category,
+              'Top 1 '+fmt(face.first),'Top 2 '+fmt(face.second),'Δ '+fmt(face.gap),face.reason].filter(Boolean).join(' · '));
+          });
+          if(record.reason || record.photo_error) node(card,'div',record.reason||record.photo_error);
+          if(record.photo) node(card,'button',t('Show frame','Показать кадр')).onclick=async()=>{
+            const id=++imageEpoch;
+            photo.replaceChildren();
+            try {
+              const data=await this.call('history',{entry_id,uid:record.correlation_id});
+              if(id!==imageEpoch||!view.isConnected) return;
+              if(!data.jpeg) throw Error();
+              node(photo,'button',t('Close','Закрыть')).onclick=()=>photo.replaceChildren();
+              const img=node(photo,'img');
+              img.style.cssText='display:block;width:100%;margin-top:10px';
+              img.alt=record.status+' '+record.observed_at;
+              img.src='data:image/jpeg;base64,'+data.jpeg;
+              photo.scrollIntoView({block:'start'});
+            } catch {if(id===imageEpoch) node(photo,'p',t('Frame unavailable','Кадр недоступен'))}
+          };
+        }
+        older.hidden=result.rows.length<25;
+        older.onclick=()=>fetchRows(result.rows.at(-1).seq);
+      } catch {if(turn===epoch) info.textContent=unavailable}
+    };
+    refresh.onclick=select.onchange=()=>fetchRows();
+    await fetchRows();
   }
 
   _build() {
@@ -54,6 +133,7 @@ class LfrGallery extends HTMLElement {
       </style>
       <nav class="row" style="max-width:920px;margin:12px auto;padding:0 24px">
         <button id="normal">Gallery</button><button class="primary" id="check">Recognition test</button>
+        <button id="journal">History</button>
       </nav>
       <main>
         <small>LOCAL FACE RECOGNITION</small>
@@ -70,14 +150,26 @@ class LfrGallery extends HTMLElement {
           <p id="threshold-note" class="muted"></p>
         </div>
         <div id="people"></div>
-      </main><main id="test" hidden></main>`;
+      </main><main id="test" hidden></main><main id="archive" hidden></main>`;
     const find = (selector) => root.querySelector(selector);
+    const hideArchive=()=>{
+      find('#archive').hidden=true;
+      find('#archive').replaceChildren();
+    };
+    find('#journal').onclick=()=>{
+      find('#normal').click();
+      find('main').hidden=true;
+      find('#archive').hidden=false;
+      this.showHistory(find('#archive'));
+    };
     find('#check').onclick=()=>{
+      hideArchive();
       find('main').hidden=true;
       find('#test').hidden=false;
       this._test ??= new RecognitionTest(this,find('#test'));
     };
     find('#normal').onclick=()=>{
+      hideArchive();
       if(this._test?.running) this._test.paused=true;
       find('main').hidden=false;
       find('#test').hidden=true;
@@ -86,12 +178,13 @@ class LfrGallery extends HTMLElement {
     const lang = () => this._lang || navigator.language || "en";
     const ru = () => lang().startsWith("ru");
     const setText = () => {
+      find('#journal').textContent=this.t('History','Журнал');
       find('#normal').textContent=this.t('Gallery','Галерея');
       find('#check').textContent=this.t('Recognition test','Проверка распознавания');
       find("#title").textContent = ru() ? "Галерея LFR" : "LFR Gallery";
       find("#intro").textContent = ru()
-        ? "Управление людьми и эталонами. Фотографии не сохраняются: вычисляется только локальный вектор. Обязательны права администратора."
-        : "Manage people and references. Photographs are not retained; only a local embedding is computed. Administrator access is required.";
+        ? "Управление людьми и эталонами. Эталонные фотографии не сохраняются: вычисляется только локальный вектор. Обязательны права администратора."
+        : "Manage people and references. Reference photos are not retained; only a local embedding is computed. Administrator access is required.";
       find("#create-title").textContent = ru() ? "Новый человек" : "New person";
       find("#name").placeholder = ru() ? "Отображаемое имя" : "Display name";
       find("#create").textContent = ru() ? "Создать" : "Create";

@@ -6,6 +6,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er, selector
 
 from . import DOMAIN, resolve
+from .history import FLAGS, LIMITS
 from .settings import (
     CATEGORY_NAMES, DEFAULT_ROI, DETECTOR_SIDES, ENGINE_MODES, WORKER_MODES,
     effective_options, parse_form,
@@ -40,6 +41,10 @@ def schema(options, source=False):
         fields[vol.Optional("threshold")] = _number_selector(step=0.01, minimum=0, maximum=1)
     fields[vol.Optional("margin", default=current["margin"])] = _number_selector(
         step=0.01, minimum=0, maximum=1)
+    for key in FLAGS:
+        fields[vol.Optional(key, default=current[key])] = selector.BooleanSelector()
+    for key, (_, maximum) in LIMITS.items():
+        fields[vol.Optional(key, default=current[key])] = _number_selector(1, 1, maximum)
     return vol.Schema(fields)
 
 

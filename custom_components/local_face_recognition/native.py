@@ -373,17 +373,19 @@ class NativeEngine:
         people = (document or {}).get("people", [])
         faces = []
         for confidence, det_box, points, vector in detections:
+            ranking = []
             decision = match_people(people, vector.tolist(), self.threshold,
-                                    self.margin, self.info.engine["vector_dim"])
+                                    self.margin, self.info.engine["vector_dim"], ranking=ranking)
             x1 = max(0, min(image.width - 1, int(det_box[0] + box[0])))
             y1 = max(0, min(image.height - 1, int(det_box[1] + box[1])))
             x2 = max(x1 + 1, min(image.width, int(det_box[2] + box[0])))
             y2 = max(y1 + 1, min(image.height, int(det_box[3] + box[1])))
+            private = tuple((ranking + [None, None])[:2])
             if decision["person_id"] is not None:
                 faces.append(Face(uuid4(), UUID(decision["person_id"]),
-                                  float(decision["score"]), (x1, y1, x2, y2)))
+                                  float(decision["score"]), (x1, y1, x2, y2), private, decision["reason"]))
             else:
-                faces.append(Face(uuid4(), None, 0.0, (x1, y1, x2, y2)))
+                faces.append(Face(uuid4(), None, 0.0, (x1, y1, x2, y2), private, decision["reason"]))
         reason = "gallery_empty" if detections and decision_empty(people) else None
         # Kept explicit: rejected faces equal the detected face count minus accepted matches.
         return Reply(request, image.width, image.height, tuple(faces), diagnostic=False, reason=reason)

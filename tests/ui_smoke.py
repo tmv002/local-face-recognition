@@ -90,4 +90,20 @@ with sync_playwright() as p:
  assert "'=test" in csv and "'=example.jpg" in csv and len(csv.splitlines())==1999
  gpage.locator('#clear').click()
  assert gpage.locator('#cards article').count()==0
+ gpage.evaluate("""() => {
+   const host=document.querySelector('lfr-gallery');
+   host._hass.callWS=async m=>{
+     if(m.type.endsWith('/history_sources')) return [{entry_id:'entry',source:'camera.test'}];
+     if(m.uid==='sample') return {jpeg:'AA=='};
+     return {errors:0,photo_bytes:1,rows:[{observed_at:'2026-01-01T00:00:00Z',status:'unknown',
+       trigger:'motion',elapsed_ms:50,settings:{threshold:.4,margin:.1},faces_count:1,
+       faces:[{category:'unknown',first:.39,second:.37,gap:.02}],photo:true,correlation_id:'sample'}]};
+   };
+ }""")
+ gpage.locator('#journal').click()
+ gpage.locator('#archive article button').click()
+ assert gpage.locator('#archive img').get_attribute('src')=='data:image/jpeg;base64,AA=='
+ assert '0.3900' in gpage.locator('#archive').inner_text()
+ gpage.locator('#normal').click()
+ assert gpage.locator('#archive img').count()==0
  b.close()

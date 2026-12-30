@@ -169,6 +169,9 @@ def async_register_gallery_commands(hass):
     if data.get("ws_registered"):
         return
     commands = (
+        ("history_sources", {}, handle_history_sources),
+        ("history", {vol.Required("entry_id"): str, vol.Optional("uid"): str,
+                     vol.Optional("before"): int}, handle_history),
         ("test_sources", {}, handle_sources),
         ("test", {vol.Required("entry_id"): str, vol.Optional("image_base64"): str,
                   vol.Required("threshold"): vol.Any(int, float),
@@ -294,4 +297,32 @@ async def handle_test(hass, connection, msg):
         return fail("source_unavailable")
     if not await runtime.gallery_current(document) or runtime.closed:
         return fail("gallery_changed")
+    connection.send_result(msg["id"], result)
+
+
+async def handle_history_sources(hass, connection, msg):
+    if not _is_admin(connection):
+        return _deny(connection, msg)
+    entries = []
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        runtime = getattr(entry, "runtime_data", None)
+        if runtime and not runtime.closed and runtime.options["history_enabled"]:
+            entries.append({"source": entry.title, "entry_id": entry.entry_id})
+    connection.send_result(msg["id"], entries)
+
+
+async def handle_history(hass, connection, msg):
+    if not _is_admin(connection):
+        return _deny(connection, msg)
+    entry = hass.config_entries.async_get_entry(msg["entry_id"])
+    runtime = getattr(entry, "runtime_data", None)
+    if not runtime or entry.domain != DOMAIN or runtime.closed or not runtime.options["history_enabled"]:
+        return connection.send_error(msg["id"], "disabled", "History unavailable")
+    try:
+        result = await hass.async_add_executor_job(runtime.history.read, msg.get("uid"), msg.get("before"))
+        result["errors"] = runtime.history_errors
+        if runtime.closed:
+            raise ValueError()
+    except Exception:
+        return connection.send_error(msg["id"], "unavailable", "History unavailable")
     connection.send_result(msg["id"], result)

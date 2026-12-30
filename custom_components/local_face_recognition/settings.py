@@ -1,6 +1,10 @@
 """Pure option parsing and migration helpers for the prototype."""
 
 import math
+if __package__:
+    from .history import policy
+else:
+    from history import policy
 
 DEFAULT_ROI = {"left": 0.0, "top": 0.0, "right": 100.0, "bottom": 100.0}
 DETECTOR_SIDES = ("640", "1280")
@@ -69,6 +73,7 @@ def effective_options(options):
     if not (0 <= margin <= 1):
         margin = 0.0
     return {
+        **policy(options),
         "motion": options.get("motion"),
         "automatic": bool(options.get("automatic", False)),
         "engine_mode": engine_mode,
@@ -138,4 +143,5 @@ def parse_form(data):
         "roi": roi,
         "threshold": threshold,
         "margin": margin,
+        **policy(data),
     }, errors

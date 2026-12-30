@@ -27,6 +27,8 @@ class Face:
     person_id: UUID | None
     score: float
     bbox: tuple[int, int, int, int]
+    ranking: tuple[float | None, float | None] = (None, None)
+    reason: str | None = None
 
 
 @dataclass(frozen=True)

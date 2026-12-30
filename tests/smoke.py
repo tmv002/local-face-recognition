@@ -137,7 +137,7 @@ async def exercise(hass):
                 "automatic": True, "motion": trigger, "engine_mode": "diagnostic",
                 "detector_side": "1280", "mode": "performance",
                 "roi_left": 10, "roi_top": 10, "roi_right": 90, "roi_bottom": 90,
-                "margin": 0.05,
+                "margin": 0.05, "history_enabled": True,
             })
             assert saved["type"] == FlowResultType.CREATE_ENTRY, saved
             await hass.async_block_till_done()
@@ -149,6 +149,15 @@ async def exercise(hass):
             assert entry.runtime_data.options["margin"] == 0.05
             assert entry.runtime_data.options["threshold"] is None
 
+            runtime = entry.runtime_data
+            assert runtime.options["history_enabled"]
+            runtime._queue_history(runtime.history.write, {"correlation_id": "sample",
+                "status": "nofaces", "unknown_count": 0}, None)
+            await hass.async_block_till_done()
+            history_conn = Connection()
+            await api.handle_history(hass, history_conn, {"id": 52, "entry_id": entry.entry_id})
+            assert history_conn.result[1]["rows"][0]["correlation_id"] == "sample"
+            assert not history_conn.result[1]["rows"][0]["photo"]
             # Legacy v1 entry data migrates to v2 without changing source or motion identity.
             legacy = migrated_options({"motion": trigger, "automatic": True})
             assert legacy["engine_mode"] == "diagnostic" and legacy["threshold"] is None
@@ -205,7 +214,7 @@ async def exercise(hass):
             await api.handle_list(hass, denied, {"id": 11})
             assert denied.error and denied.error[1] == "unauthorized", denied.error
 
-            for handler in (api.handle_sources, api.handle_test, api.handle_add_reference):
+            for handler in (api.handle_history, api.handle_history_sources, api.handle_sources, api.handle_test, api.handle_add_reference):
                 denied = Connection(admin=False)
                 await handler(hass, denied, {"id": 12})
                 assert denied.error[1] == "unauthorized"

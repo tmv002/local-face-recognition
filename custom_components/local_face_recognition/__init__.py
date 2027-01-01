@@ -18,7 +18,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.event import async_track_state_change_event
 
-from .series import FIELDS, Votes, settings
+from .series import FIELDS, Votes, settings as series_settings
 from .history import History, allowed, metadata
 from .engine import Diagnostic, Request, validate
 from .frames import rising
@@ -188,13 +188,13 @@ class Runtime:
     def motion(self, event):
         before, after = event.data["old_state"], event.data["new_state"]
         if before and after and rising(before.state, after.state) and not self.closed and not self.busy and monotonic() >= self.next_motion:
-            self.task = self.entry.async_create_task(self.hass, self.capture("motion", settings(self.options)), "motion capture")
+            self.task = self.entry.async_create_task(self.hass, self.capture("motion", series_settings(self.options)), "motion capture")
 
     async def scan(self, overrides=None):
         if self.closed or self.busy:
             return {"status": "busy", "reason": "busy"}
         try:
-            params = settings({"delay_seconds": 0, "frame_count": 1} if overrides is None
+            params = series_settings({"delay_seconds": 0, "frame_count": 1} if overrides is None
                               else {**self.options, **overrides})
         except ValueError as exc:
             raise HomeAssistantError("Invalid series settings") from exc

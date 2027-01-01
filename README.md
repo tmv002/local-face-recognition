@@ -43,3 +43,31 @@ must follow, and [`CONTRIBUTING.md`](CONTRIBUTING.md) for the workflow.
 
 Not yet chosen — a license decision is pending from the project owner.
 Do not reuse or redistribute without the owner's approval.
+
+### 0.4.1 · Camera series
+
+Use any Home Assistant automation trigger with the action below. Select a
+configured source. Automatic motion can stay off. Omit optional fields to use
+the entry options. The existing scan button and scan action take one frame.
+
+```yaml
+triggers:
+  - trigger: time_pattern
+    seconds: "/1"
+actions:
+  - action: local_face_recognition.scan_series
+    data:
+      source: camera.front_door
+      delay_seconds: 0
+      frame_count: 1
+mode: single
+max_exceeded: silent
+```
+
+For motion, native defaults are a 1 s delay, up to 10 frames spaced at least
+600 ms apart, two distinct encoded frames per person and early stop. Set one
+frame for single confirmation. Acquisition has a 15 s budget after the delay.
+Busy calls are skipped. The built-in motion listener has a 10 s cooldown.
+One completion per series, at most one recognition per confirmed person.
+History shows per-frame decisions grouped by series within each page.
+Repeated identical image bytes cannot supply additional votes.

@@ -23,7 +23,12 @@
           "save_empty": "Save frames without faces",
           "history_days": "History days",
           "photo_days": "Photo days",
-          "photo_mib": "Photo limit (MiB)"
+          "photo_mib": "Photo limit (MiB)",
+          "delay_seconds": "Series delay (s)",
+          "frame_count": "Maximum frames per series",
+          "interval_ms": "Capture interval (ms)",
+          "confirmations": "Confirmations per person (always 1 for a single frame)",
+          "early_stop": "Stop on confirmation"
         },
         "description": "Diagnostic mode preserves the 0.1 diagnostic prototype. Native mode uses the private local runtime when installed. Threshold and margin are experimental prototype values, not validated production defaults. Similarity is not a probability. Photos require history. Annotated frames include areas outside the ROI. Mixed frames require both permissions. Turning off history deletes it. Disabling a photo type deletes those images."
       }
@@ -37,7 +42,8 @@
       "invalid_roi": "ROI must satisfy 0 ≤ left < right ≤ 100 and 0 ≤ top < bottom ≤ 100",
       "invalid_threshold": "Similarity threshold must be greater than 0 and at most 1",
       "invalid_margin": "Candidate margin must be between 0 and 1",
-      "threshold_required": "Native mode requires an explicitly configured experimental similarity threshold"
+      "threshold_required": "Native mode requires an explicitly configured experimental similarity threshold",
+      "invalid_series": "Check series timing and confirmations against frame count"
     },
     "abort": {
       "already_configured": "Source already configured"
@@ -65,7 +71,12 @@
           "save_empty": "Save frames without faces",
           "history_days": "History days",
           "photo_days": "Photo days",
-          "photo_mib": "Photo limit (MiB)"
+          "photo_mib": "Photo limit (MiB)",
+          "delay_seconds": "Series delay (s)",
+          "frame_count": "Maximum frames per series",
+          "interval_ms": "Capture interval (ms)",
+          "confirmations": "Confirmations per person (always 1 for a single frame)",
+          "early_stop": "Stop on confirmation"
         },
         "description": "Changes reload this source. Threshold and margin are experimental prototype values, not validated production defaults. YuNet 1280 is explicit; there is no automatic resolution retry. Photos require history. Annotated frames include areas outside the ROI. Mixed frames require both permissions. Turning off history deletes it. Disabling a photo type deletes those images."
       }
@@ -79,7 +90,8 @@
       "invalid_roi": "ROI must satisfy 0 ≤ left < right ≤ 100 and 0 ≤ top < bottom ≤ 100",
       "invalid_threshold": "Similarity threshold must be greater than 0 and at most 1",
       "invalid_margin": "Candidate margin must be between 0 and 1",
-      "threshold_required": "Native mode requires an explicitly configured experimental similarity threshold"
+      "threshold_required": "Native mode requires an explicitly configured experimental similarity threshold",
+      "invalid_series": "Check series timing and confirmations against frame count"
     }
   },
   "services": {
@@ -89,6 +101,30 @@
       "fields": {
         "source": {
           "name": "Camera or image"
+        }
+      }
+    },
+    "scan_series": {
+      "name": "Scan a series",
+      "description": "Use source settings or override them for this run",
+      "fields": {
+        "source": {
+          "name": "Camera or image"
+        },
+        "delay_seconds": {
+          "name": "Series delay (s)"
+        },
+        "frame_count": {
+          "name": "Maximum frames per series"
+        },
+        "interval_ms": {
+          "name": "Capture interval (ms)"
+        },
+        "confirmations": {
+          "name": "Confirmations per person (always 1 for a single frame)"
+        },
+        "early_stop": {
+          "name": "Stop on confirmation"
         }
       }
     }

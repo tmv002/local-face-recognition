@@ -3,8 +3,10 @@
 import math
 if __package__:
     from .history import policy
+    from .series import settings
 else:
     from history import policy
+    from series import settings
 
 DEFAULT_ROI = {"left": 0.0, "top": 0.0, "right": 100.0, "bottom": 100.0}
 DETECTOR_SIDES = ("640", "1280")
@@ -74,6 +76,7 @@ def effective_options(options):
         margin = 0.0
     return {
         **policy(options),
+        **settings(options),
         "motion": options.get("motion"),
         "automatic": bool(options.get("automatic", False)),
         "engine_mode": engine_mode,
@@ -136,7 +139,13 @@ def parse_form(data):
     except (TypeError, ValueError):
         errors["base"] = "invalid_margin"
         margin = 0.0
+    try:
+        burst = settings(data)
+    except ValueError:
+        errors["base"] = "invalid_series"
+        burst = {}
     return {
+        **burst,
         "engine_mode": engine_mode,
         "detector_side": detector_side,
         "mode": mode,

@@ -124,6 +124,17 @@ async def exercise(hass):
             assert unavailable["person_name"] is None
             hass.states.async_set(source, "idle")
 
+            await asyncio.sleep(0.1)
+            total = len(events)
+            burst = asyncio.create_task(hass.services.async_call(DOMAIN, "scan_series",
+                {"source":source, "delay_seconds":0, "frame_count":3, "interval_ms":100},
+                blocking=True, return_response=True))
+            await asyncio.sleep(0.05)
+            assert (await scan())["status"] == "busy"
+            summary = await burst
+            await asyncio.sleep(0.1)
+            assert summary["frames_attempted"] == 3 and get.await_count == 6
+            assert len(events) == total + 1 and summary["stop_reason"] == "limit"
             # Options flow validates ROI/threshold fields and persists new prototype settings.
             opt = await hass.config_entries.options.async_init(entry.entry_id)
             assert opt["type"] == FlowResultType.FORM
@@ -250,6 +261,6 @@ async def exercise(hass):
             hass.states.async_set(trigger, "off")
             hass.states.async_set(trigger, "on")
             await asyncio.sleep(2.5)
-            assert get.await_count == 3
+            assert get.await_count == 6
             hass.states.async_set(trigger, "off")
     await hass.async_add_executor_job(Path("/config/passed").touch)

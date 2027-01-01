@@ -76,8 +76,21 @@ class LfrGallery extends HTMLElement {
         info.textContent=t('Photos','Снимки')+' · '+(result.photo_bytes/1048576).toFixed(2)+' MiB · '+
           t('Archive errors','Ошибки архива')+' '+result.errors;
         if(!result.rows.length) node(rows,'p',t('No records','Нет записей'));
+        const groups=new Map();
         for(const record of result.rows) {
-          const card=node(rows,'article');
+          let container=rows;
+          if(record.series_id && record.series_options?.frame_count>1) {
+            if(!groups.has(record.series_id)) {
+              const details=node(rows,'details');
+              node(details,'summary',t('Series','Серия')+' '+record.series_id.slice(0,8)+' · '+
+                new Date(record.observed_at).toLocaleString()+' · '+record.trigger);
+              groups.set(record.series_id,details);
+            }
+            container=groups.get(record.series_id);
+          }
+          const card=node(container,'article');
+          if(container!==rows) node(card,'div',t('Frame ','Кадр ')+record.frame_number+
+            t(' · per-frame decision',' · решение по кадру'));
           card.className='card';
           node(card,'strong',new Date(record.observed_at).toLocaleString()+' · '+record.status);
           node(card,'div',record.trigger+' · '+record.elapsed_ms+' ms · '+t('Faces ','Лиц ')+record.faces_count+

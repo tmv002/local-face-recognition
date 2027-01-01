@@ -39,6 +39,9 @@ class Status(Base):
         return {
             "count": latest.get("count"),
             "source": latest.get("source"),
+            "series_id": latest.get("series_id"),
+            "frames_attempted": latest.get("frames_attempted"),
+            "stop_reason": latest.get("stop_reason"),
             "correlation_id": latest.get("correlation_id"),
             "faces_count": latest.get("faces_count", 0),
             "unknown_count": latest.get("unknown_count", 0),
@@ -72,6 +75,9 @@ class Person(Base):
             "score": latest.get("score"),
             "metric": latest.get("metric"),
             "matches": latest.get("matches", []),
+            "series_id": latest.get("series_id"),
+            "frames_attempted": latest.get("frames_attempted"),
+            "stop_reason": latest.get("stop_reason"),
             "correlation_id": latest.get("correlation_id"),
         }
 
@@ -88,6 +94,9 @@ class Faces(Base):
         latest = self.runtime.latest
         return {
             "unknown_count": latest.get("unknown_count", 0),
+            "series_id": latest.get("series_id"),
+            "frames_attempted": latest.get("frames_attempted"),
+            "stop_reason": latest.get("stop_reason"),
             "correlation_id": latest.get("correlation_id"),
         }
 

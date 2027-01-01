@@ -27,6 +27,8 @@ class Face:
     person_id: UUID | None
     score: float
     bbox: tuple[int, int, int, int]
+    ranking: tuple[float | None, float | None] = (None, None)
+    reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -36,6 +38,7 @@ class Reply:
     height: int
     faces: tuple[Face, ...] = ()
     diagnostic: bool = False
+    reason: str | None = None
 
 
 class Engine(Protocol):
@@ -54,6 +57,9 @@ def validate(request, reply):
     w, h = reply.width, reply.height
     if any(type(v) is not int or v <= 0 for v in (w,h)):
         raise ValueError("dimensions")
+    if reply.reason is not None and (not isinstance(reply.reason, str)
+                                     or not reply.reason or len(reply.reason) > 64):
+        raise ValueError("reason")
     seen = set()
     for face in reply.faces:
         x, y, right, bottom = face.bbox
